@@ -1,0 +1,206 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { topology } from "topojson-server";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const sourceDirectory = path.join(root, "data", "source");
+const generatedDirectory = path.join(root, "data", "generated");
+const publicDirectory = path.join(root, "public", "data");
+const mapshaper = path.join(root, "node_modules", "mapshaper", "bin", "mapshaper");
+const countriesArchive = path.join(sourceDirectory, "ne_10m_admin_0_countries.zip");
+const regionsArchive = path.join(sourceDirectory, "ne_10m_admin_1_states_provinces.zip");
+
+const sources = [
+  {
+    file: countriesArchive,
+    url: "https://naturalearth.s3.amazonaws.com/10m_cultural/ne_10m_admin_0_countries.zip",
+    sha256: "CE1AC7036499A0EDD641FBC093CD209A98F96A49D2ECA8480AAACAD35138A7F6",
+  },
+  {
+    file: regionsArchive,
+    url: "https://naturalearth.s3.amazonaws.com/10m_cultural/ne_10m_admin_1_states_provinces.zip",
+    sha256: "EFC59726337323058F9446210ADC96673179CD344E053666EE3D28CB58BA2B05",
+  },
+];
+
+const continents = new Set([
+  "Africa",
+  "Antarctica",
+  "Asia",
+  "Europe",
+  "North America",
+  "Oceania",
+  "South America",
+]);
+
+const isolatedIslandContinents = new Map([
+  ["ATF", "Antarctica"],
+  ["SYC", "Africa"],
+  ["HMD", "Antarctica"],
+  ["SHN", "Africa"],
+  ["MUS", "Africa"],
+  ["IOT", "Africa"],
+  ["MDV", "Asia"],
+  ["SGS", "South America"],
+  ["CLP", "North America"],
+]);
+
+async function ensureSource({ file, url }) {
+  try {
+    await readFile(file);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Failed to download ${url}: HTTP ${response.status}`);
+    }
+    await writeFile(file, Buffer.from(await response.arrayBuffer()));
+  }
+}
+
+async function verifySource({ file, sha256 }) {
+  const contents = await readFile(file);
+  const actual = createHash("sha256").update(contents).digest("hex").toUpperCase();
+  if (actual !== sha256) {
+    throw new Error(`Natural Earth source checksum mismatch for ${path.basename(file)}.`);
+  }
+}
+
+async function convertArchive(archive, layer, fields, output) {
+  execFileSync(
+    process.execPath,
+    [
+      mapshaper,
+      "-i",
+      archive,
+      "-target",
+      layer,
+      "-simplify",
+      "12%",
+      "keep-shapes",
+      "-filter-fields",
+      fields.join(","),
+      "-o",
+      "format=geojson",
+      output,
+    ],
+    { cwd: root, stdio: "inherit" }
+  );
+  return JSON.parse(await readFile(output, "utf8"));
+}
+
+function assertUnique(ids, kind) {
+  const found = new Set();
+  for (const id of ids) {
+    if (!id || found.has(id)) {
+      throw new Error(`Natural Earth contains a missing or duplicate ${kind} ID: ${id}`);
+    }
+    found.add(id);
+  }
+}
+
+await mkdir(sourceDirectory, { recursive: true });
+await mkdir(generatedDirectory, { recursive: true });
+await mkdir(publicDirectory, { recursive: true });
+await Promise.all(sources.map(ensureSource));
+await Promise.all(sources.map(verifySource));
+
+const countriesCollection = await convertArchive(
+  countriesArchive,
+  "ne_10m_admin_0_countries",
+  ["ADM0_A3", "NAME", "CONTINENT", "ISO_A3", "NE_ID"],
+  path.join(generatedDirectory, "countries.geojson")
+);
+const countryByCode = new Map();
+const countries = countriesCollection.features.map((item) => {
+  const properties = item.properties;
+  const id = `country:${properties.ADM0_A3}`;
+  const continent = isolatedIslandContinents.get(properties.ADM0_A3) || properties.CONTINENT;
+  if (!continents.has(continent)) {
+    throw new Error(`Unknown continent for ${properties.NAME}: ${properties.CONTINENT}`);
+  }
+  countryByCode.set(properties.ADM0_A3, { ...properties, CONTINENT: continent });
+  return {
+    ...item,
+    id,
+    properties: {
+      id,
+      kind: "country",
+      name: properties.NAME,
+      code: properties.ISO_A3,
+      continent,
+    },
+  };
+});
+assertUnique(countries.map((item) => item.id), "country");
+
+const regionsCollection = await convertArchive(
+  regionsArchive,
+  "ne_10m_admin_1_states_provinces",
+  ["adm0_a3", "admin", "name", "iso_3166_2", "adm1_code", "ne_id", "type_en"],
+  path.join(generatedDirectory, "regions.geojson")
+);
+const regions = regionsCollection.features.map((item) => {
+  const properties = item.properties;
+  const country = countryByCode.get(properties.adm0_a3);
+  if (!country) {
+    throw new Error(`No Natural Earth country matches region ${properties.name}: ${properties.adm0_a3}`);
+  }
+  const id = `region:${properties.adm1_code || properties.ne_id}`;
+  return {
+    ...item,
+    id,
+    properties: {
+      id,
+      kind: "region",
+      name: properties.name || properties.name_en || properties.adm1_code,
+      code: properties.iso_3166_2 || "",
+      countryId: `country:${properties.adm0_a3}`,
+      countryName: country.NAME,
+      continent: country.CONTINENT,
+      type: properties.type_en || "",
+    },
+  };
+});
+assertUnique(regions.map((item) => item.id), "Admin-1 region");
+
+const catalog = [
+  ...countries.map(({ properties }) => ({ ...properties, kind: "country" })),
+  ...regions.map(({ properties }) => ({ ...properties, kind: "region" })),
+];
+const countryTopology = topology({
+  countries: { type: "FeatureCollection", features: countries },
+});
+const regionTopology = topology({
+  regions: { type: "FeatureCollection", features: regions },
+});
+
+for (const [name, data] of [
+  ["countries", countryTopology],
+  ["regions", regionTopology],
+]) {
+  const contents = Buffer.from(JSON.stringify(data));
+  await writeFile(path.join(publicDirectory, `${name}.topojson`), contents);
+  await writeFile(path.join(publicDirectory, `${name}.topojson.gz`), gzipSync(contents, { level: 9 }));
+}
+await writeFile(path.join(root, "data", "catalog.json"), `${JSON.stringify(catalog)}\n`);
+
+console.log(
+  JSON.stringify(
+    {
+      dataVersion: "Natural Earth 5.1.1",
+      countries: countries.length,
+      regions: regions.length,
+      topologyBytes: {
+        countries: Buffer.byteLength(JSON.stringify(countryTopology)),
+        regions: Buffer.byteLength(JSON.stringify(regionTopology)),
+      },
+    },
+    null,
+    2
+  )
+);

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+data/source/
+data/generated/
+data/map.db*
+.env
+.DS_Store

@@ -1,0 +1,40 @@
+FROM node:24 AS build
+
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY . .
+RUN npm run build
+
+FROM node:24-alpine AS runtime
+
+ENV NODE_ENV=production \
+    PORT=8080 \
+    DB_PATH=/data/map.db \
+    TMPDIR=/tmp
+
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+
+COPY --chown=1000:1000 server.js ./
+COPY --chown=1000:1000 src/app.js src/database.js ./src/
+COPY --chown=1000:1000 scripts/checkpoint.js ./scripts/checkpoint.js
+COPY --chown=1000:1000 data/catalog.json ./data/catalog.json
+COPY --from=build --chown=1000:1000 /app/dist ./dist
+
+RUN mkdir -p /data /tmp \
+    && chown 1000:1000 /data /tmp \
+    && chmod 0755 /app /app/data /app/dist
+
+USER 1000:1000
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:8080/healthz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["node", "server.js"]

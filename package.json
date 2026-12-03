@@ -1,0 +1,25 @@
+{
+  "name": "homelab-map",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "build:data": "node scripts/build-map-data.js",
+    "test": "node --test",
+    "check": "node --check server.js && node --check src/app.js && node --check src/main.js && node --check src/database.js && node --check scripts/build-map-data.js && node --check scripts/checkpoint.js"
+  },
+  "devDependencies": {
+    "globe.gl": "^2.46.2",
+    "mapshaper": "^0.8.17",
+    "three": "^0.187.0",
+    "topojson-client": "^3.1.0",
+    "topojson-server": "^3.0.1",
+    "vite": "^8.4.1"
+  }
+}

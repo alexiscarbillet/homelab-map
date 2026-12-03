@@ -1,0 +1,210 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const CONTINENTS = [
+  "Africa",
+  "Antarctica",
+  "Asia",
+  "Europe",
+  "North America",
+  "Oceania",
+  "South America",
+];
+
+export const TRAVELERS = ["user1", "user2"];
+
+const dataDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../data");
+const defaultCatalogPath = path.join(dataDirectory, "catalog.json");
+
+export function createDatabase(databasePath = process.env.DB_PATH || "./data/map.db", catalogPath = defaultCatalogPath) {
+  if (databasePath !== ":memory:") {
+    mkdirSync(path.dirname(path.resolve(databasePath)), { recursive: true });
+  }
+
+  const database = new DatabaseSync(databasePath);
+  database.exec(`
+    PRAGMA foreign_keys = ON;
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
+
+    CREATE TABLE IF NOT EXISTS places (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('country', 'region')),
+      name TEXT NOT NULL,
+      continent TEXT NOT NULL,
+      country_id TEXT NOT NULL,
+      country_name TEXT NOT NULL,
+      code TEXT NOT NULL DEFAULT '',
+      type TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS visits (
+      place_id TEXT PRIMARY KEY REFERENCES places(id),
+      user1 INTEGER NOT NULL DEFAULT 0 CHECK (user1 IN (0, 1)),
+      user2 INTEGER NOT NULL DEFAULT 0 CHECK (user2 IN (0, 1)),
+      visited_on TEXT,
+      notes TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CHECK (user1 = 1 OR user2 = 1)
+    );
+
+    CREATE INDEX IF NOT EXISTS places_continent_kind_idx ON places(continent, kind);
+  `);
+
+  seedPlaces(database, JSON.parse(readFileSync(catalogPath, "utf8")));
+  return database;
+}
+
+function seedPlaces(database, catalog) {
+  const insert = database.prepare(`
+    INSERT INTO places (id, kind, name, continent, country_id, country_name, code, type)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      kind = excluded.kind,
+      name = excluded.name,
+      continent = excluded.continent,
+      country_id = excluded.country_id,
+      country_name = excluded.country_name,
+      code = excluded.code,
+      type = excluded.type
+  `);
+
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    for (const place of catalog) {
+      insert.run(
+        place.id,
+        place.kind,
+        place.name,
+        place.continent,
+        place.countryId || place.id,
+        place.countryName || place.name,
+        place.code || "",
+        place.type || ""
+      );
+    }
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function getVisits(database) {
+  return database
+    .prepare(`
+      SELECT place_id AS id, user1, user2, visited_on AS visitedOn, notes
+      FROM visits
+      ORDER BY place_id
+    `)
+    .all();
+}
+
+export function getStats(database, selectedUser = "combined") {
+  const totals = new Map();
+  for (const continent of CONTINENTS) {
+    totals.set(continent, emptyContinent(continent));
+  }
+
+  const rows = database
+    .prepare(`
+      SELECT
+        p.kind,
+        p.continent,
+        COUNT(*) AS total,
+        SUM(CASE WHEN v.user1 = 1 THEN 1 ELSE 0 END) AS user1,
+        SUM(CASE WHEN v.user2 = 1 THEN 1 ELSE 0 END) AS user2,
+        SUM(CASE WHEN v.user1 = 1 AND v.user2 = 0 THEN 1 ELSE 0 END) AS user1Solo,
+        SUM(CASE WHEN v.user2 = 1 AND v.user1 = 0 THEN 1 ELSE 0 END) AS user2Solo,
+        SUM(CASE WHEN v.user1 = 1 AND v.user2 = 1 THEN 1 ELSE 0 END) AS both,
+        SUM(CASE WHEN v.user1 = 1 OR v.user2 = 1 THEN 1 ELSE 0 END) AS combined
+      FROM places p
+      LEFT JOIN visits v ON v.place_id = p.id
+      GROUP BY p.kind, p.continent
+    `)
+    .all();
+
+  const travelers = {
+    user1: emptyTraveler(),
+    user2: emptyTraveler(),
+    both: { countries: 0, regions: 0 },
+    combined: { countries: 0, regions: 0 },
+  };
+
+  for (const row of rows) {
+    const bucket = totals.get(row.continent);
+    if (!bucket) continue;
+
+    const kind = row.kind === "country" ? "countries" : "regions";
+    bucket.total[kind] += row.total;
+    for (const user of ["user1", "user2", "both", "combined"]) {
+      bucket[user][kind] += row[user];
+      travelers[user][kind] += row[user];
+    }
+    bucket.user1.solo[kind] += row.user1Solo;
+    bucket.user2.solo[kind] += row.user2Solo;
+    bucket.user1.shared[kind] += row.both;
+    bucket.user2.shared[kind] += row.both;
+    travelers.user1.solo[kind] += row.user1Solo;
+    travelers.user2.solo[kind] += row.user2Solo;
+    travelers.user1.shared[kind] += row.both;
+    travelers.user2.shared[kind] += row.both;
+  }
+
+  for (const traveler of Object.values(travelers)) {
+    traveler.countriesPercent = percentage(traveler.countries, totalsFor(totals, "countries"));
+    traveler.regionsPercent = percentage(traveler.regions, totalsFor(totals, "regions"));
+  }
+
+  for (const bucket of totals.values()) {
+    bucket.total = { ...bucket.total };
+    for (const user of ["user1", "user2", "both", "combined"]) {
+      bucket[user] = { ...bucket[user] };
+    }
+    bucket.user1.solo = { ...bucket.user1.solo };
+    bucket.user1.shared = { ...bucket.user1.shared };
+    bucket.user2.solo = { ...bucket.user2.solo };
+    bucket.user2.shared = { ...bucket.user2.shared };
+  }
+
+  return {
+    selectedUser,
+    totals: {
+      countries: totalsFor(totals, "countries"),
+      regions: totalsFor(totals, "regions"),
+    },
+    travelers,
+    continents: [...totals.values()],
+  };
+}
+
+function emptyContinent(name) {
+  return {
+    name,
+    total: { countries: 0, regions: 0 },
+    user1: { countries: 0, regions: 0, solo: { countries: 0, regions: 0 }, shared: { countries: 0, regions: 0 } },
+    user2: { countries: 0, regions: 0, solo: { countries: 0, regions: 0 }, shared: { countries: 0, regions: 0 } },
+    both: { countries: 0, regions: 0 },
+    combined: { countries: 0, regions: 0 },
+  };
+}
+
+function emptyTraveler() {
+  return {
+    countries: 0,
+    regions: 0,
+    solo: { countries: 0, regions: 0 },
+    shared: { countries: 0, regions: 0 },
+  };
+}
+
+function totalsFor(totals, kind) {
+  return [...totals.values()].reduce((total, bucket) => total + bucket.total[kind], 0);
+}
+
+function percentage(visited, total) {
+  return total === 0 ? 0 : Math.round((visited / total) * 1000) / 10;
+}

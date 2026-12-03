@@ -1,0 +1,11 @@
+.git
+.github
+.vscode
+node_modules
+dist
+coverage
+data/source
+data/generated
+test
+.env
+npm-debug.log

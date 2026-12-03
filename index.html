@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#08131c" />
+    <meta
+      name="description"
+      content="A shared travel atlas for User 1 and User 2."
+    />
+    <title>Our Atlas — User 1 &amp; User 2</title>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Our Atlas home">
+          <span class="brand-mark" aria-hidden="true">◎</span>
+          <span>our atlas<span class="brand-dot">.</span></span>
+        </a>
+        <div class="topbar-note">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span>User 1 <b>&amp;</b> User 2's travel journal</span>
+        </div>
+      </header>
+
+      <main>
+        <section class="intro">
+          <div>
+            <p class="eyebrow">A world in the making</p>
+            <h1>Everywhere we've been.<br /><span>Everywhere we'll go.</span></h1>
+          </div>
+          <p class="intro-copy">
+            Spin the globe, find a place, and keep a little piece of every trip.
+          </p>
+        </section>
+
+        <section class="overview" aria-label="Travel totals">
+          <article class="overview-card">
+            <span class="overview-icon icon-blue" aria-hidden="true">✦</span>
+            <div>
+              <span class="card-label">Countries explored</span>
+              <strong id="combined-countries">—</strong>
+              <span class="card-subtitle" id="combined-countries-total">of the world</span>
+            </div>
+          </article>
+          <article class="overview-card">
+            <span class="overview-icon icon-lilac" aria-hidden="true">⌖</span>
+            <div>
+              <span class="card-label">Regions explored</span>
+              <strong id="combined-regions">—</strong>
+              <span class="card-subtitle" id="combined-regions-total">states, provinces &amp; more</span>
+            </div>
+          </article>
+          <article class="overview-card shared-card">
+            <span class="overview-icon icon-pink" aria-hidden="true">♡</span>
+            <div>
+              <span class="card-label">Places together</span>
+              <strong id="shared-places">—</strong>
+              <span class="card-subtitle">countries &amp; regions in common</span>
+            </div>
+          </article>
+          <article class="overview-card">
+            <span class="overview-icon icon-green" aria-hidden="true">↗</span>
+            <div>
+              <span class="card-label">World coverage</span>
+              <strong id="world-coverage">—</strong>
+              <span class="card-subtitle">countries visited together</span>
+            </div>
+          </article>
+        </section>
+
+        <section class="traveler-section">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">Your shared story</p>
+              <h2>One world, two perspectives</h2>
+            </div>
+            <p>Shared places count toward each traveler.</p>
+          </div>
+          <div class="traveler-grid" id="traveler-cards" aria-live="polite">
+            <div class="loading-card">Gathering your places…</div>
+          </div>
+        </section>
+
+        <section class="explorer">
+          <div class="globe-column">
+            <div class="globe-card">
+              <div class="globe-toolbar">
+                <div>
+                  <p class="eyebrow">Explore the map</p>
+                  <h2>Our world</h2>
+                </div>
+                <div class="layer-switch" role="group" aria-label="Map detail">
+                  <button type="button" class="layer-button active" data-layer="countries">
+                    Countries
+                  </button>
+                  <button type="button" class="layer-button" data-layer="regions">
+                    Regions
+                  </button>
+                </div>
+              </div>
+              <div id="globe" class="globe-view" role="img" aria-label="Interactive 3D globe. Drag to rotate and select a colored place.">
+                <div class="globe-loading">Preparing the globe…</div>
+              </div>
+              <div class="globe-footer">
+                <span>Drag to rotate <i>·</i> Scroll or pinch to zoom <i>·</i> Select a place to edit</span>
+                <button type="button" id="reset-view" class="text-button">Reset view</button>
+              </div>
+              <div class="legend" aria-label="Map colors">
+                <span><i class="legend-dot user1-dot"></i>User 1</span>
+                <span><i class="legend-dot user2-dot"></i>User 2</span>
+                <span><i class="legend-dot both-dot"></i>Together</span>
+                <span><i class="legend-dot unvisited-dot"></i>Not yet</span>
+              </div>
+            </div>
+          </div>
+
+          <aside class="details-column">
+            <section class="panel search-panel">
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">Find a place</p>
+                  <h2>Search the atlas</h2>
+                </div>
+                <span class="count-pill" id="layer-count">—</span>
+              </div>
+              <label class="search-box">
+                <span class="sr-only">Search countries and regions</span>
+                <span aria-hidden="true">⌕</span>
+                <input id="place-search" type="search" placeholder="Try Japan or California" autocomplete="off" />
+                <kbd>/</kbd>
+              </label>
+              <div id="search-results" class="search-results" role="listbox" aria-label="Places"></div>
+            </section>
+
+            <section class="panel place-panel" id="place-panel">
+              <div class="empty-selection">
+                <span class="empty-globe" aria-hidden="true">◎</span>
+                <p class="eyebrow">Make it yours</p>
+                <h2>Pick a place on the globe</h2>
+                <p>Choose a country or zoom in to mark a state, province, or region.</p>
+              </div>
+            </section>
+
+            <section class="panel continents-panel">
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">The view from here</p>
+                  <h2>By continent</h2>
+                </div>
+                <label class="select-wrap">
+                  <span class="sr-only">Traveler statistics</span>
+                  <select id="continent-traveler">
+                    <option value="combined">Together</option>
+                    <option value="user1">User 1</option>
+                    <option value="user2">User 2</option>
+                    <option value="both">Both</option>
+                  </select>
+                </label>
+              </div>
+              <div class="continent-table-wrap">
+                <table class="continent-table">
+                  <thead>
+                    <tr><th>Continent</th><th>Countries</th><th>Regions</th></tr>
+                  </thead>
+                  <tbody id="continent-stats">
+                    <tr><td colspan="3" class="table-loading">Loading continent totals…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="continent-footnote">Regions are first-level administrative boundaries in Natural Earth.</p>
+            </section>
+          </aside>
+        </section>
+        <p id="app-status" class="app-status" role="status" aria-live="polite"></p>
+      </main>
+
+      <footer class="footer">
+        <span>Made for the places that stay with us.</span>
+        <span>Map data: Natural Earth 5.1.1 · Public domain</span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

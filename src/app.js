@@ -1,0 +1,389 @@
+import { createReadStream, existsSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { getStats, getVisits } from "./database.js";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const defaultStaticDirectory = existsSync(path.join(root, "dist"))
+  ? path.join(root, "dist")
+  : path.join(root, "public");
+const durationBuckets = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10];
+const allowedStatsUsers = new Set(["user1", "user2", "both", "combined"]);
+
+export function createApp({
+  database,
+  databasePath = process.env.DB_PATH || "./data/map.db",
+  staticDirectory = defaultStaticDirectory,
+}) {
+  if (!database) throw new Error("A SQLite database instance is required.");
+
+  const metrics = {
+    requests: new Map(),
+    errors: new Map(),
+    durations: new Map(),
+  };
+
+  return async function handleRequest(request, response) {
+    const started = process.hrtime.bigint();
+    const url = new URL(request.url, "http://localhost");
+    const route = metricRoute(request.method, url.pathname);
+    let recorded = false;
+
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Referrer-Policy", "same-origin");
+    response.setHeader("X-Frame-Options", "DENY");
+    response.setHeader("Cache-Control", "no-store");
+    response.once("finish", recordRequest);
+    response.once("close", recordRequest);
+
+    try {
+      await routeRequest(request, response, url, {
+        database,
+        databasePath,
+        metrics,
+        staticDirectory,
+      });
+    } catch (error) {
+      const status = error.statusCode || 500;
+      if (!response.headersSent) {
+        sendJson(response, status, { error: status === 500 ? "Internal server error" : error.message });
+      } else {
+        response.destroy(error);
+      }
+      log({
+        level: "error",
+        event: "request_failed",
+        method: request.method,
+        route,
+        status,
+        message: error.message,
+      });
+    }
+
+    function recordDuration(map, key, seconds) {
+      let entry = map.get(key);
+      if (!entry) {
+        entry = { count: 0, sum: 0, buckets: new Array(durationBuckets.length).fill(0) };
+        map.set(key, entry);
+      }
+      entry.count += 1;
+      entry.sum += seconds;
+      for (let index = 0; index < durationBuckets.length; index += 1) {
+        if (seconds <= durationBuckets[index]) entry.buckets[index] += 1;
+      }
+    }
+
+    function recordRequest() {
+      if (recorded) return;
+      recorded = true;
+      const status = response.statusCode || 500;
+      const seconds = Number(process.hrtime.bigint() - started) / 1e9;
+      increment(metrics.requests, `${request.method}|${route}|${status}`);
+      if (status >= 400) increment(metrics.errors, `${route}|${status}`);
+      recordDuration(metrics.durations, `${request.method}|${route}`, seconds);
+      log({
+        level: status >= 500 ? "error" : "info",
+        event: "http_request",
+        method: request.method,
+        route,
+        status,
+        durationMs: Math.round(seconds * 1000 * 100) / 100,
+      });
+    }
+
+  };
+}
+
+async function routeRequest(request, response, url, { database, databasePath, metrics, staticDirectory }) {
+  if (request.method === "GET" && url.pathname === "/healthz") {
+    database.prepare("SELECT 1").get();
+    sendJson(response, 200, { status: "ok" });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/metrics") {
+    response.writeHead(200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" });
+    response.end(getPrometheusMetrics(database, databasePath, metrics));
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/visits") {
+    sendJson(response, 200, { visits: getVisits(database) });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/stats") {
+    const selectedUser = url.searchParams.get("user") || "combined";
+    if (!allowedStatsUsers.has(selectedUser)) {
+      throw httpError(400, "user must be user1, user2, both, or combined.");
+    }
+    sendJson(response, 200, getStats(database, selectedUser));
+    return;
+  }
+
+  const visitMatch = url.pathname.match(/^\/api\/visits\/([^/]+)$/);
+  if (visitMatch && request.method === "PUT") {
+    const placeId = decodeURIComponent(visitMatch[1]);
+    const place = database.prepare("SELECT id FROM places WHERE id = ?").get(placeId);
+    if (!place) throw httpError(404, "Place not found.");
+
+    const payload = await readJson(request);
+    const visit = validateVisit(payload);
+    if (!visit.user1 && !visit.user2) {
+      database.prepare("DELETE FROM visits WHERE place_id = ?").run(placeId);
+    } else {
+      database
+        .prepare(`
+          INSERT INTO visits (place_id, user1, user2, visited_on, notes, updated_at)
+          VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          ON CONFLICT(place_id) DO UPDATE SET
+            user1 = excluded.user1,
+            user2 = excluded.user2,
+            visited_on = excluded.visited_on,
+            notes = excluded.notes,
+            updated_at = CURRENT_TIMESTAMP
+        `)
+        .run(placeId, Number(visit.user1), Number(visit.user2), visit.visitedOn, visit.notes);
+    }
+    sendJson(response, 200, { visits: getVisits(database) });
+    return;
+  }
+
+  if (request.method === "GET" || request.method === "HEAD") {
+    if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+      throw httpError(404, "Not found.");
+    }
+    serveStatic(request, response, url.pathname, staticDirectory);
+    return;
+  }
+
+  throw httpError(404, "Not found.");
+}
+
+function validateVisit(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw httpError(400, "A JSON object is required.");
+  }
+  if (typeof value.user1 !== "boolean" || typeof value.user2 !== "boolean") {
+    throw httpError(400, "user1 and user2 must be boolean values.");
+  }
+  const visitedOn = value.visitedOn ?? null;
+  if (
+    visitedOn !== null &&
+    (typeof visitedOn !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(visitedOn) ||
+      new Date(`${visitedOn}T00:00:00.000Z`).toISOString().slice(0, 10) !== visitedOn)
+  ) {
+    throw httpError(400, "visitedOn must be a valid YYYY-MM-DD date or null.");
+  }
+  const notes = value.notes ?? "";
+  if (typeof notes !== "string" || notes.length > 2000) {
+    throw httpError(400, "notes must be a string of 2000 characters or fewer.");
+  }
+  if (!value.user1 && !value.user2 && (visitedOn || notes.trim())) {
+    throw httpError(400, "A visit date or note requires at least one traveler to be selected.");
+  }
+  return { user1: value.user1, user2: value.user2, visitedOn, notes };
+}
+
+async function readJson(request) {
+  if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
+    throw httpError(415, "Content-Type must be application/json.");
+  }
+
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 8192) throw httpError(413, "Request body is too large.");
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw httpError(400, "Request body must be valid JSON.");
+  }
+}
+
+function serveStatic(request, response, requestPath, staticDirectory) {
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(requestPath);
+  } catch {
+    throw httpError(400, "Invalid URL path.");
+  }
+  const relativePath = decodedPath === "/" ? "index.html" : decodedPath.replace(/^\/+/, "");
+  const resolvedPath = path.resolve(staticDirectory, relativePath);
+  if (!resolvedPath.startsWith(`${path.resolve(staticDirectory)}${path.sep}`)) {
+    throw httpError(404, "Not found.");
+  }
+
+  let filePath = resolvedPath;
+  if (!existsSync(filePath) && path.extname(relativePath) === "") {
+    filePath = path.join(staticDirectory, "index.html");
+  }
+  if (!existsSync(filePath) || !statSync(filePath).isFile()) {
+    throw httpError(404, "Not found.");
+  }
+
+  const compressedPath = `${filePath}.gz`;
+  const serveGzip =
+    filePath.endsWith(".topojson") &&
+    request.headers["accept-encoding"]?.includes("gzip") &&
+    existsSync(compressedPath);
+  if (serveGzip) filePath = compressedPath;
+  const headers = {
+    "Content-Type": serveGzip ? "application/json; charset=utf-8" : contentType(filePath),
+    "Cache-Control": filePath.endsWith("index.html") ? "no-cache" : "public, max-age=3600",
+  };
+  if (serveGzip) {
+    headers["Content-Encoding"] = "gzip";
+    headers.Vary = "Accept-Encoding";
+  }
+  if (request.method === "HEAD") {
+    response.writeHead(200, headers);
+    response.end();
+    return;
+  }
+  response.writeHead(200, headers);
+  createReadStream(filePath).pipe(response);
+}
+
+export function getPrometheusMetrics(database, databasePath, metrics = { requests: new Map(), errors: new Map(), durations: new Map() }) {
+  const lines = [
+    "# HELP homelab_map_db_up Whether the SQLite database can be queried.",
+    "# TYPE homelab_map_db_up gauge",
+  ];
+  let stats;
+  let dbUp = 1;
+  try {
+    database.prepare("SELECT 1").get();
+    stats = getStats(database);
+  } catch (error) {
+    dbUp = 0;
+    log({ level: "error", event: "metrics_database_query_failed", message: error.message });
+  }
+  lines.push(`homelab_map_db_up ${dbUp}`);
+  lines.push("# HELP homelab_map_db_size_bytes SQLite database file size in bytes.");
+  lines.push("# TYPE homelab_map_db_size_bytes gauge");
+  lines.push(`homelab_map_db_size_bytes ${fileSize(databasePath)}`);
+  lines.push("# HELP homelab_map_db_wal_size_bytes SQLite write-ahead log size in bytes.");
+  lines.push("# TYPE homelab_map_db_wal_size_bytes gauge");
+  lines.push(`homelab_map_db_wal_size_bytes ${fileSize(`${databasePath}-wal`)}`);
+
+  if (stats) {
+    for (const [metric, kind] of [
+      ["homelab_map_visited_countries_total", "countries"],
+      ["homelab_map_visited_regions_total", "regions"],
+    ]) {
+      lines.push(`# HELP ${metric} Visited places grouped by traveler and continent.`);
+      lines.push(`# TYPE ${metric} gauge`);
+      for (const continent of stats.continents) {
+        for (const user of ["user1", "user2", "both", "combined"]) {
+          lines.push(
+            `${metric}{user="${user}",continent="${escapeLabel(continent.name)}"} ${continent[user][kind]}`
+          );
+        }
+      }
+    }
+  }
+
+  lines.push("# HELP homelab_map_http_requests_total Total HTTP requests.");
+  lines.push("# TYPE homelab_map_http_requests_total counter");
+  for (const [key, count] of metrics.requests) {
+    const [method, route, status] = key.split("|");
+    lines.push(
+      `homelab_map_http_requests_total{method="${escapeLabel(method)}",route="${escapeLabel(route)}",status="${status}"} ${count}`
+    );
+  }
+
+  lines.push("# HELP homelab_map_http_errors_total HTTP requests returning an error status.");
+  lines.push("# TYPE homelab_map_http_errors_total counter");
+  for (const [key, count] of metrics.errors) {
+    const [route, status] = key.split("|");
+    lines.push(
+      `homelab_map_http_errors_total{route="${escapeLabel(route)}",status="${status}"} ${count}`
+    );
+  }
+
+  lines.push("# HELP homelab_map_http_request_duration_seconds HTTP request latency.");
+  lines.push("# TYPE homelab_map_http_request_duration_seconds histogram");
+  for (const [key, entry] of metrics.durations) {
+    const [method, route] = key.split("|");
+    for (let index = 0; index < durationBuckets.length; index += 1) {
+      lines.push(
+        `homelab_map_http_request_duration_seconds_bucket{method="${escapeLabel(method)}",route="${escapeLabel(route)}",le="${durationBuckets[index]}"} ${entry.buckets[index]}`
+      );
+    }
+    lines.push(
+      `homelab_map_http_request_duration_seconds_bucket{method="${escapeLabel(method)}",route="${escapeLabel(route)}",le="+Inf"} ${entry.count}`
+    );
+    lines.push(
+      `homelab_map_http_request_duration_seconds_sum{method="${escapeLabel(method)}",route="${escapeLabel(route)}"} ${entry.sum}`
+    );
+    lines.push(
+      `homelab_map_http_request_duration_seconds_count{method="${escapeLabel(method)}",route="${escapeLabel(route)}"} ${entry.count}`
+    );
+  }
+
+  return `${lines.join("\n")}\n`;
+}
+
+function metricRoute(method, pathname) {
+  if (pathname === "/healthz" || pathname === "/metrics") return pathname;
+  if (/^\/api\/visits\/[^/]+$/.test(pathname)) return "/api/visits/:id";
+  if (pathname === "/api/visits") return "/api/visits";
+  if (pathname === "/api/stats") return "/api/stats";
+  if (pathname.startsWith("/api/")) return "api_other";
+  return method === "GET" || method === "HEAD" ? "static" : "other";
+}
+
+function contentType(filePath) {
+  switch (path.extname(filePath).toLowerCase()) {
+    case ".css":
+      return "text/css; charset=utf-8";
+    case ".html":
+      return "text/html; charset=utf-8";
+    case ".js":
+      return "text/javascript; charset=utf-8";
+    case ".json":
+    case ".topojson":
+      return "application/json; charset=utf-8";
+    case ".svg":
+      return "image/svg+xml";
+    default:
+      return "application/octet-stream";
+  }
+}
+
+function fileSize(filePath) {
+  try {
+    return statSync(filePath).size;
+  } catch (error) {
+    if (error.code === "ENOENT") return 0;
+    throw error;
+  }
+}
+
+function escapeLabel(value) {
+  return String(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n");
+}
+
+function increment(map, key) {
+  map.set(key, (map.get(key) || 0) + 1);
+}
+
+function sendJson(response, status, value) {
+  response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  response.end(JSON.stringify(value));
+}
+
+function httpError(statusCode, message) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function log(fields) {
+  console.log(JSON.stringify({ timestamp: new Date().toISOString(), ...fields }));
+}

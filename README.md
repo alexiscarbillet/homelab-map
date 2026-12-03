@@ -1,0 +1,116 @@
+# homelab-map
+
+A private travel atlas for User 1 and User 2: rotate a self-hosted 3D globe,
+mark countries and first-level regions, and compare solo and shared travel.
+
+## What is included
+
+- Interactive WebGL globe with country and Admin-1 layers, hover labels,
+  rotation, zoom, touch support, search, and keyboard-accessible place search.
+- Natural Earth boundaries bundled in the app as simplified TopoJSON. The
+  app makes no map-tile, geocoding, font, or map-API requests to third parties.
+- Per-place traveler attribution, optional visit date and notes, with changes
+  saved to SQLite.
+- Country, region, traveler, shared/solo, and continent statistics.
+- HTTP health checks, Prometheus metrics, structured JSON request logs, a
+  non-root container, and a shared-chart GitOps deployment.
+
+## Boundary data
+
+The bundle uses Natural Earth 5.1.1 1:10m Admin-0 Countries and Admin-1 States,
+Provinces datasets. Natural Earth describes the Admin-1 dataset as containing
+over 4,500 divisions; this release contains **4,596 regions** and **258
+Admin-0 features**. The requested 4,364 count is from a different/older data
+baseline. The application uses the actual bundled counts for its denominators
+and percentages rather than dropping current boundaries to match that older
+number.
+
+The Admin-0 source includes nine remote island groups whose continent value is
+`Seven seas (open ocean)`. They are assigned to a geographic continent in
+`scripts/build-map-data.js` so all places can appear in the seven-continent
+statistics. Region continent values are joined from their Natural Earth
+Admin-0 parent.
+
+Natural Earth data is public domain. The build downloads the official archives
+and simplifies the shapes while retaining topology and small polygons:
+
+```sh
+npm ci
+npm run build:data
+```
+
+The generated assets are committed under `public/data/`; their `.gz` siblings
+are served with HTTP content encoding. Original source archives and
+intermediate GeoJSON are ignored by Git.
+
+## Run locally
+
+Requires Node.js 24 or newer. No runtime npm package is needed by the server;
+the frontend and GIS build tools are development dependencies.
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+Open [http://localhost:8080](http://localhost:8080). For frontend development,
+run `npm run dev` and `npm start` in separate terminals. Vite proxies API
+requests to the Node server on port 8080.
+
+Run `npm test` for persistence, attribution, statistics, validation, and
+metrics tests. `npm run check` checks the JavaScript modules.
+
+## Storage, API, and metrics
+
+The server stores place metadata and visit records in `/data/map.db` by
+default. SQLite uses WAL mode; set `DB_PATH` locally to select another file.
+On shutdown the server checkpoints the WAL, and Kubernetes runs
+`scripts/checkpoint.js` as a `preStop` hook before terminating the container.
+The map PVC is ReadWriteOnce.
+
+The API is intentionally small:
+
+- `GET /healthz` — database-backed health check.
+- `GET /api/visits` — current visit attribution.
+- `GET /api/stats?user=user1|user2|both|combined` — counts and percentages.
+- `PUT /api/visits/:placeId` — save `{ "user1": boolean, "user2": boolean,
+  "visitedOn": "YYYY-MM-DD" | null, "notes": string }`.
+- `GET /metrics` — Prometheus request/error/latency, SQLite file/WAL health,
+  and visited country/region gauges by traveler and continent.
+
+Unmarking both travelers removes the visit record. Dates and notes belong to
+the place record and are shared; they are not separately attributed per
+traveler. Logs contain route, status, and duration, never notes or request
+bodies.
+
+## Container and GitOps
+
+The Docker image runs as UID/GID `1000:1000` and listens on port 8080. The
+shared chart configures a read-only root filesystem, a writable `/tmp`
+`emptyDir`, the SQLite PVC, Recreate updates, probes, a Cert-Manager
+certificate, a standard Kubernetes Ingress with Traefik mTLS, and a
+VictoriaMetrics `VMServiceScrape`.
+
+The Argo CD Application is in `homelab-gitops/apps/map/`; its chart and
+namespace baseline are in `homelab-gitops`. The root apps directory excludes
+`values.yaml` so it does not try to apply Helm values as Kubernetes manifests.
+The map-scoped Cilium policy permits Traefik ingress, VictoriaMetrics scrapes,
+node health probes, and cluster DNS only. The homepage links to
+`https://map.lab.internal`.
+
+Before deploying, ensure the cluster has:
+
+- The existing `lab-internal-ca-issuer`, `mtls-strict` TLSOption, Traefik
+  Ingress provider, and VictoriaMetrics `VMServiceScrape` CRD.
+- A `ghcr-pull-secret` in namespace `apps` for the private GHCR image.
+- Argo CD Image Updater configured with write access to homelab-gitops.
+
+The map PVC is labeled for the homelab Restic convention, and the application
+checkpoints SQLite on shutdown. The current homelab-gitops checkout does not
+contain a nightly Restic backup job or its repository/password configuration,
+so those backups are **not active yet**. Add the PVC to the established backup
+job (or create that infrastructure) before treating the database as backed up.
+
+The application has no login layer. Keep it behind the trusted homelab network
+and the configured Traefik mTLS client-certificate requirement.
