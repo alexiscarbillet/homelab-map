@@ -226,20 +226,24 @@ function serveStatic(request, response, requestPath, staticDirectory) {
     throw httpError(404, "Not found.");
   }
 
+  // Precompressed copies: map data (scripts/build-map-data.js) and Vite assets
+  // (scripts/compress-assets.js). Vite file names carry a content hash, so they never change.
   const compressedPath = `${filePath}.gz`;
-  const serveGzip =
-    filePath.endsWith(".topojson") &&
-    request.headers["accept-encoding"]?.includes("gzip") &&
-    existsSync(compressedPath);
+  const originalType = contentType(filePath);
+  const serveGzip = request.headers["accept-encoding"]?.includes("gzip") && existsSync(compressedPath);
+  const hashedAsset =
+    path.basename(path.dirname(filePath)) === "assets" && /-[A-Za-z0-9_-]{8,}\.[a-z0-9]+$/.test(path.basename(filePath));
   if (serveGzip) filePath = compressedPath;
   const headers = {
-    "Content-Type": serveGzip ? "application/json; charset=utf-8" : contentType(filePath),
-    "Cache-Control": filePath.endsWith("index.html") ? "no-cache" : "public, max-age=3600",
+    "Content-Type": originalType,
+    "Cache-Control": filePath.endsWith("index.html")
+      ? "no-cache"
+      : hashedAsset
+        ? "public, max-age=31536000, immutable"
+        : "public, max-age=3600",
   };
-  if (serveGzip) {
-    headers["Content-Encoding"] = "gzip";
-    headers.Vary = "Accept-Encoding";
-  }
+  if (existsSync(compressedPath)) headers.Vary = "Accept-Encoding";
+  if (serveGzip) headers["Content-Encoding"] = "gzip";
   if (request.method === "HEAD") {
     response.writeHead(200, headers);
     response.end();
