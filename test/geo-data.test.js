@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import test from "node:test";
+import { geoArea } from "d3-geo";
 import { feature } from "topojson-client";
 
 const dataDirectory = new URL("../public/data/", import.meta.url);
@@ -36,6 +37,13 @@ test("ships valid offline country and Admin-1 topology with all continent lookup
     )
   );
   assert.ok(regionFeatures.every((place) => countryIds.has(place.properties.countryId)));
+
+  // globe.gl draws through d3-geo: a wrongly wound ring turns a country into "the whole
+  // sphere minus the country", which hides the globe and freezes the page.
+  const inverted = [...countryFeatures, ...regionFeatures].filter(
+    (place) => place.geometry && geoArea(place) > 2 * Math.PI
+  );
+  assert.deepEqual(inverted.map((place) => place.properties.name), []);
 
   for (const [name, topologyText] of [
     ["countries", countriesText],

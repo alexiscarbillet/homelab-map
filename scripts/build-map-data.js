@@ -4,6 +4,7 @@ import { gzipSync } from "node:zlib";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { geoArea } from "d3-geo";
 import { topology } from "topojson-server";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -70,7 +71,16 @@ async function verifySource({ file, sha256 }) {
   }
 }
 
-async function convertArchive(archive, layer, fields, output) {
+// Detail kept from the Natural Earth 10m sources. The globe triangulates every polygon on the
+// browser's main thread (three-conic-polygon-geometry). With correct winding, building the
+// layer takes ~5.4 s (countries) / ~6.3 s (regions) of desktop CPU at 12%, ~1.4 s / ~2.0 s at
+// 4%/3% (2026-12-05); phones are slower. keep-shapes stops small places from disappearing.
+const SIMPLIFY = {
+  countries: process.env.MAP_SIMPLIFY_COUNTRIES || "4%",
+  regions: process.env.MAP_SIMPLIFY_REGIONS || "3%",
+};
+
+async function convertArchive(archive, layer, fields, output, simplifyPercent) {
   execFileSync(
     process.execPath,
     [
@@ -80,7 +90,7 @@ async function convertArchive(archive, layer, fields, output) {
       "-target",
       layer,
       "-simplify",
-      "12%",
+      simplifyPercent,
       "keep-shapes",
       "-filter-fields",
       fields.join(","),
@@ -91,6 +101,20 @@ async function convertArchive(archive, layer, fields, output) {
     { cwd: root, stdio: "inherit" }
   );
   return JSON.parse(await readFile(output, "utf8"));
+}
+
+// d3-geo (and so globe.gl) treats a polygon whose exterior ring runs counter-clockwise as
+// "the whole sphere except this shape". mapshaper's GeoJSON output uses that (RFC 7946)
+// winding, so every country became a sphere-sized polygon: the globe hid under them and
+// triangulating them froze the browser. Reverse any polygon d3 reads as larger than a
+// hemisphere; reversing all of its rings keeps holes consistent.
+function rewindForD3(geometry) {
+  if (!geometry) return geometry;
+  const fix = (rings) =>
+    geoArea({ type: "Polygon", coordinates: rings }) > 2 * Math.PI ? rings.map((ring) => [...ring].reverse()) : rings;
+  if (geometry.type === "Polygon") return { ...geometry, coordinates: fix(geometry.coordinates) };
+  if (geometry.type === "MultiPolygon") return { ...geometry, coordinates: geometry.coordinates.map(fix) };
+  return geometry;
 }
 
 function assertUnique(ids, kind) {
@@ -113,7 +137,8 @@ const countriesCollection = await convertArchive(
   countriesArchive,
   "ne_10m_admin_0_countries",
   ["ADM0_A3", "NAME", "CONTINENT", "ISO_A3", "NE_ID"],
-  path.join(generatedDirectory, "countries.geojson")
+  path.join(generatedDirectory, "countries.geojson"),
+  SIMPLIFY.countries
 );
 const countryByCode = new Map();
 const countries = countriesCollection.features.map((item) => {
@@ -126,6 +151,7 @@ const countries = countriesCollection.features.map((item) => {
   countryByCode.set(properties.ADM0_A3, { ...properties, CONTINENT: continent });
   return {
     ...item,
+    geometry: rewindForD3(item.geometry),
     id,
     properties: {
       id,
@@ -142,7 +168,8 @@ const regionsCollection = await convertArchive(
   regionsArchive,
   "ne_10m_admin_1_states_provinces",
   ["adm0_a3", "admin", "name", "iso_3166_2", "adm1_code", "ne_id", "type_en"],
-  path.join(generatedDirectory, "regions.geojson")
+  path.join(generatedDirectory, "regions.geojson"),
+  SIMPLIFY.regions
 );
 const regions = regionsCollection.features.map((item) => {
   const properties = item.properties;
@@ -153,6 +180,7 @@ const regions = regionsCollection.features.map((item) => {
   const id = `region:${properties.adm1_code || properties.ne_id}`;
   return {
     ...item,
+    geometry: rewindForD3(item.geometry),
     id,
     properties: {
       id,
