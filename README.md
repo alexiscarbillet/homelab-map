@@ -104,7 +104,7 @@ Before deploying, ensure the cluster has:
 - The existing `lab-internal-ca-issuer`, `mtls-strict` TLSOption, Traefik
   Ingress provider, and VictoriaMetrics `VMServiceScrape` CRD.
 - A `ghcr-pull-secret` in namespace `apps` for the private GHCR image.
-- Argo CD Image Updater configured with write access to homelab-gitops.
+- Argo CD Image Updater pushing tag updates to homelab-gitops with its own write deploy key.
 
 The map PVC is labeled for the homelab Restic convention, and the application
 checkpoints SQLite on shutdown. The current homelab-gitops checkout does not
