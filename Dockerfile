@@ -17,10 +17,11 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
+# Runtime dependencies: OpenTelemetry tracing (tracing.mjs).
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
-COPY --chown=1000:1000 server.js ./
+COPY --chown=1000:1000 server.js tracing.mjs ./
 COPY --chown=1000:1000 src/app.js src/database.js ./src/
 COPY --chown=1000:1000 scripts/checkpoint.js ./scripts/checkpoint.js
 COPY --chown=1000:1000 data/catalog.json ./data/catalog.json
@@ -45,4 +46,5 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:8080/healthz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
-CMD ["node", "server.js"]
+# tracing.mjs is a no-op unless OTEL_EXPORTER_OTLP_TRACES_ENDPOINT is set (Helm chart).
+CMD ["node", "--import", "./tracing.mjs", "server.js"]
