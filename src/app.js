@@ -29,6 +29,14 @@ export function createApp({
     const route = metricRoute(request.method, url.pathname);
     let recorded = false;
 
+    // Scripts only from this origin. Styles also allow inline: globe.gl injects <style> elements
+    // and the page sets style="" attributes (progress bars, marker colours).
+    response.setHeader(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+        "connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; " +
+        "frame-ancestors 'none'"
+    );
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Referrer-Policy", "same-origin");
     response.setHeader("X-Frame-Options", "DENY");
