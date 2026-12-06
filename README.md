@@ -114,3 +114,14 @@ job (or create that infrastructure) before treating the database as backed up.
 
 The application has no login layer. Keep it behind the trusted homelab network
 and the configured Traefik mTLS client-certificate requirement.
+
+## Tracing
+
+The image starts with `node --import ./tracing.mjs server.js`. `tracing.mjs` (the same file in
+every homelab app) loads OpenTelemetry only when `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set,
+which the `homelab-app` chart does (`tracing.enabled`, on by default). It then traces every
+incoming request except `/healthz` and `/metrics` as a child of Traefik's span, and every outgoing
+`fetch()`, and sends the spans to VictoriaTraces (OTLP/protobuf). Without the variable, for
+example with `npm start` on a laptop, it does nothing. The OpenTelemetry packages are the only
+runtime dependencies (`package-lock.json`); CI scans them and the image with Trivy. Details:
+homelab-docs `docs/observability.md#traces`.
