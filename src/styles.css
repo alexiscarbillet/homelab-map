@@ -362,6 +362,142 @@ h1 span {
   gap: 5px;
 }
 
+.add-section {
+  display: grid;
+  grid-template-columns: minmax(300px, 0.82fr) minmax(0, 1.75fr);
+  align-items: start;
+  gap: 16px;
+  margin-bottom: 26px;
+}
+
+.add-panel .field-label:first-of-type { margin-top: 0; }
+
+.add-input {
+  width: 100%;
+  height: 37px;
+  padding: 9px 10px;
+  border: 1px solid rgba(165, 190, 201, 0.14);
+  border-radius: 6px;
+  background: #0b1821;
+  color: #e8eff1;
+  color-scheme: dark;
+  font-size: 11px;
+}
+
+.add-input::placeholder { color: #607985; }
+.add-input:focus-visible,
+.visited-who:focus-visible { outline: 2px solid #9ed5f6; outline-offset: 1px; }
+
+.who-switch {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.who-switch legend { padding: 0; }
+
+.who-option {
+  position: relative;
+  cursor: pointer;
+}
+
+.who-option input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+}
+
+.who-option span {
+  display: block;
+  padding: 9px 6px;
+  border: 1px solid rgba(165, 190, 201, 0.16);
+  border-radius: 6px;
+  background: #0b1821;
+  color: #a9bbc3;
+  font-size: 10px;
+  font-weight: 600;
+  text-align: center;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.who-option:hover span { color: #e1ecef; }
+.who-option input:focus-visible + span { outline: 2px solid #9ed5f6; outline-offset: 2px; }
+.user1-option input:checked + span { border-color: var(--blue); background: rgba(76, 169, 232, 0.18); color: #cfeaff; }
+.user2-option input:checked + span { border-color: var(--lilac); background: rgba(169, 139, 255, 0.18); color: #e4dbff; }
+.both-option input:checked + span { border-color: var(--pink); background: rgba(242, 118, 169, 0.18); color: #ffd6e6; }
+
+#add-hint { color: #9ad0ae; }
+#add-hint.error-hint { color: #ff9aab; }
+
+.visited-panel .panel-heading { flex-wrap: wrap; }
+
+.visited-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  column-gap: 18px;
+  max-height: 312px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.visited-empty {
+  grid-column: 1 / -1;
+  padding: 16px 2px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.visited-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 2px;
+  border-bottom: 1px solid rgba(165, 190, 201, 0.08);
+}
+
+.visited-name {
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+}
+
+.visited-name strong { display: block; overflow: hidden; color: #dbe5e8; font-size: 10px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.visited-name small { display: block; margin-top: 2px; color: var(--soft); font-size: 9px; }
+.visited-name:hover strong { color: #b6e5f7; }
+
+.visited-who {
+  padding: 4px 4px;
+  border: 1px solid rgba(165, 190, 201, 0.15);
+  border-radius: 5px;
+  background: #0b1821;
+  color: #c4d2d7;
+  font-size: 9px;
+}
+
+.visited-remove {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--soft);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.visited-remove:hover { border-color: rgba(255, 154, 171, 0.4); color: #ff9aab; }
+
 .explorer {
   display: grid;
   grid-template-columns: minmax(0, 1.75fr) minmax(330px, 0.82fr);
@@ -887,6 +1023,7 @@ h1 span {
 @media (max-width: 1050px) {
   .page-shell { padding: 0 24px; }
   .explorer { grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.85fr); }
+  .add-section { grid-template-columns: minmax(280px, 0.85fr) minmax(0, 1.35fr); }
   .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .globe-view { height: 460px; }
 }
@@ -916,6 +1053,8 @@ h1 span {
   .traveler-grid { grid-template-columns: 1fr; gap: 8px; }
   .traveler-card { min-height: 140px; padding: 14px 15px; }
   .explorer { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .add-section { grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 18px; }
+  .visited-list { grid-template-columns: minmax(0, 1fr); max-height: none; }
   .globe-view { height: min(115vw, 440px); min-height: 315px; }
   .globe-toolbar { min-height: 68px; padding: 13px 14px; }
   .layer-button { padding: 7px 8px; font-size: 9px; }

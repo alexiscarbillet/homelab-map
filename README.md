@@ -11,6 +11,10 @@ mark countries and first-level regions, and compare solo and shared travel.
   app makes no map-tile, geocoding, font, or map-API requests to third parties.
 - Per-place traveler attribution, optional visit date and notes, with changes
   saved to SQLite.
+- An "Add a country" form (country, User 1 / User 2 / both, optional date) and
+  a visited-countries list to filter, change who visited, or remove a country.
+  Adding never removes a traveler: adding User 2 to an User 1 country makes it
+  shared.
 - Country, region, traveler, shared/solo, and continent statistics.
 - HTTP health checks, Prometheus metrics, structured JSON request logs, a
   non-root container, and a shared-chart GitOps deployment.

@@ -82,6 +82,50 @@
           </div>
         </section>
 
+        <section class="add-section" aria-labelledby="add-heading">
+          <form class="panel add-panel" id="add-form" autocomplete="off">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">Been somewhere new?</p>
+                <h2 id="add-heading">Add a country</h2>
+              </div>
+            </div>
+            <label class="field-label" for="add-country">Country</label>
+            <input id="add-country" name="country" class="add-input" list="country-options" placeholder="Start typing, e.g. Portugal" required disabled />
+            <datalist id="country-options"></datalist>
+            <fieldset class="who-switch">
+              <legend class="field-label">Who visited?</legend>
+              <label class="who-option user1-option"><input type="radio" name="who" value="user1" checked /><span>User 1</span></label>
+              <label class="who-option user2-option"><input type="radio" name="who" value="user2" /><span>User 2</span></label>
+              <label class="who-option both-option"><input type="radio" name="who" value="both" /><span>Both of us</span></label>
+            </fieldset>
+            <label class="field-label" for="add-date">Visit date <span>optional</span></label>
+            <input id="add-date" name="visitedOn" class="add-input" type="date" />
+            <div class="form-actions">
+              <button class="save-visit" type="submit" id="add-submit" disabled>Add country</button>
+              <span class="save-hint" id="add-hint" aria-live="polite"></span>
+            </div>
+          </form>
+
+          <section class="panel visited-panel" aria-labelledby="visited-heading">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">Our list</p>
+                <h2 id="visited-heading">Visited countries</h2>
+              </div>
+              <div class="layer-switch" role="group" aria-label="Show countries visited by">
+                <button type="button" class="layer-button active" data-visited="all" aria-pressed="true">All</button>
+                <button type="button" class="layer-button" data-visited="user1" aria-pressed="false">User 1</button>
+                <button type="button" class="layer-button" data-visited="user2" aria-pressed="false">User 2</button>
+                <button type="button" class="layer-button" data-visited="both" aria-pressed="false">Together</button>
+              </div>
+            </div>
+            <ul class="visited-list" id="visited-list" aria-live="polite">
+              <li class="visited-empty">Loading…</li>
+            </ul>
+          </section>
+        </section>
+
         <section class="explorer">
           <div class="globe-column">
             <div class="globe-card">

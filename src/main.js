@@ -18,7 +18,14 @@ const ui = {
   statsUser: document.querySelector("#continent-traveler"),
   continentStats: document.querySelector("#continent-stats"),
   status: document.querySelector("#app-status"),
+  addForm: document.querySelector("#add-form"),
+  addCountry: document.querySelector("#add-country"),
+  addOptions: document.querySelector("#country-options"),
+  addHint: document.querySelector("#add-hint"),
+  visitedList: document.querySelector("#visited-list"),
 };
+
+const travelerNames = { user1: "User 1", user2: "User 2", both: "Together" };
 
 const state = {
   layer: "countries",
@@ -28,6 +35,7 @@ const state = {
   selected: null,
   stats: null,
   globe: null,
+  visitedFilter: "all",
 };
 
 function escapeHtml(value) {
@@ -69,8 +77,14 @@ async function load() {
     state.loadedLayers.add("countries");
     state.visits = new Map(visitData.visits.map((visit) => [visit.id, visit]));
     state.stats = stats;
-    initializeGlobe();
+    setupAddForm();
     renderStats();
+    renderVisitedList();
+    try {
+      initializeGlobe();
+    } catch (error) {
+      ui.globe.innerHTML = `<div class="globe-error">The globe needs WebGL: ${escapeHtml(error.message)}. You can still add countries above.</div>`;
+    }
     renderLayer();
     window.addEventListener("resize", resizeGlobe);
     document.querySelector(".globe-loading")?.remove();
@@ -137,7 +151,7 @@ function renderLayer() {
     state.globe.polygonCapCurvatureResolution(state.layer === "countries" ? 5 : 2);
   }
   ui.count.textContent = places.length.toLocaleString();
-  document.querySelectorAll(".layer-button").forEach((button) => {
+  document.querySelectorAll(".layer-button[data-layer]").forEach((button) => {
     const active = button.dataset.layer === state.layer;
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
@@ -313,19 +327,12 @@ async function saveVisit(event, place) {
   saveButton.disabled = true;
   hint.textContent = "Saving…";
   try {
-    const response = await fetchJson(`/api/visits/${encodeURIComponent(place.id)}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        user1: data.has("user1"),
-        user2: data.has("user2"),
-        visitedOn: data.get("visitedOn") || null,
-        notes: data.get("notes") || "",
-      }),
+    await putVisit(place.id, {
+      user1: data.has("user1"),
+      user2: data.has("user2"),
+      visitedOn: data.get("visitedOn") || null,
+      notes: data.get("notes") || "",
     });
-    state.visits = new Map(response.visits.map((visit) => [visit.id, visit]));
-    state.stats = await fetchJson(`/api/stats?user=${ui.statsUser.value}`);
-    renderStats();
     openPlace(place);
     showStatus(`${place.properties.name} saved.`);
   } catch (error) {
@@ -335,6 +342,185 @@ async function saveVisit(event, place) {
     const button = ui.placePanel.querySelector(".save-visit");
     if (button) button.disabled = false;
   }
+}
+
+// Saves one place and refreshes everything that shows visits: totals, list, globe colors.
+async function putVisit(placeId, visit) {
+  const response = await fetchJson(`/api/visits/${encodeURIComponent(placeId)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(visit),
+  });
+  state.visits = new Map(response.visits.map((item) => [item.id, item]));
+  state.stats = await fetchJson(`/api/stats?user=${ui.statsUser.value}`);
+  renderStats();
+  renderVisitedList();
+  state.globe?.polygonsData(state.features[state.layer]);
+  renderSearchResults();
+}
+
+function whoOf(visit) {
+  if (visit?.user1 && visit?.user2) return "both";
+  if (visit?.user1) return "user1";
+  if (visit?.user2) return "user2";
+  return null;
+}
+
+function travelersFor(who) {
+  return { user1: who === "user1" || who === "both", user2: who === "user2" || who === "both" };
+}
+
+function countryByName(value) {
+  const wanted = value.trim().toLocaleLowerCase();
+  if (!wanted) return null;
+  return state.features.countries.find((place) => place.properties.name.toLocaleLowerCase() === wanted)
+    ?? state.features.countries.find((place) => place.properties.code?.toLocaleLowerCase() === wanted)
+    ?? null;
+}
+
+function setupAddForm() {
+  const names = state.features.countries.map((place) => place.properties.name).sort((a, b) => a.localeCompare(b));
+  ui.addOptions.innerHTML = names.map((name) => `<option value="${escapeHtml(name)}"></option>`).join("");
+  ui.addCountry.disabled = false;
+  ui.addForm.querySelector("#add-submit").disabled = false;
+  ui.addCountry.addEventListener("input", () => {
+    const place = countryByName(ui.addCountry.value);
+    const who = whoOf(state.visits.get(place?.id));
+    ui.addHint.classList.remove("error-hint");
+    ui.addHint.textContent = place && who
+      ? `Already on the list: ${who === "both" ? "visited together" : `visited by ${travelerNames[who]}`}.`
+      : "";
+  });
+  ui.addForm.addEventListener("submit", addCountry);
+}
+
+async function addCountry(event) {
+  event.preventDefault();
+  const data = new FormData(ui.addForm);
+  const place = countryByName(String(data.get("country") || ""));
+  const button = ui.addForm.querySelector("#add-submit");
+  if (button.disabled) return; // a save is already running (Enter pressed twice)
+  ui.addHint.classList.remove("error-hint");
+  if (!place) {
+    ui.addHint.classList.add("error-hint");
+    ui.addHint.textContent = "Pick a country from the list.";
+    ui.addCountry.focus();
+    return;
+  }
+  // Adding never takes anyone off a country: User 1 added to a User 2-only country makes it shared.
+  const existing = state.visits.get(place.id);
+  const chosen = travelersFor(String(data.get("who")));
+  const visit = {
+    user1: chosen.user1 || Boolean(existing?.user1),
+    user2: chosen.user2 || Boolean(existing?.user2),
+    visitedOn: data.get("visitedOn") || existing?.visitedOn || null,
+    notes: existing?.notes || "",
+  };
+  button.disabled = true;
+  ui.addHint.textContent = "Saving…";
+  try {
+    await putVisit(place.id, visit);
+    const who = whoOf(visit);
+    ui.addHint.textContent = `${place.properties.name} added ${who === "both" ? "for both of you" : `for ${travelerNames[who]}`}.`;
+    ui.addCountry.value = "";
+    ui.addForm.querySelector("#add-date").value = "";
+    showStatus(`${place.properties.name} saved.`);
+  } catch (error) {
+    ui.addHint.classList.add("error-hint");
+    ui.addHint.textContent = error.message;
+    showStatus(`Could not add ${place.properties.name}: ${error.message}`, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function formatDate(value) {
+  if (!value) return "";
+  return new Date(`${value}T00:00:00Z`).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
+}
+
+function renderVisitedList() {
+  const filter = state.visitedFilter;
+  const rows = state.features.countries
+    .map((place) => ({ place, visit: state.visits.get(place.id) }))
+    .filter(({ visit }) => {
+      const who = whoOf(visit);
+      if (!who) return false;
+      if (filter === "all") return true;
+      if (filter === "both") return who === "both";
+      return Boolean(visit[filter]);
+    })
+    .sort((a, b) => a.place.properties.name.localeCompare(b.place.properties.name));
+  document.querySelectorAll("[data-visited]").forEach((button) => {
+    const active = button.dataset.visited === filter;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  if (!rows.length) {
+    ui.visitedList.innerHTML = `<li class="visited-empty">${filter === "all"
+      ? "No countries yet. Add the first one with the form."
+      : `No countries for ${filter === "both" ? "the two of you together" : travelerNames[filter]} yet.`}</li>`;
+    return;
+  }
+  ui.visitedList.innerHTML = rows.map(({ place, visit }) => {
+    const who = whoOf(visit);
+    const { name, continent } = place.properties;
+    const date = formatDate(visit.visitedOn);
+    return `<li class="visited-row" data-place="${escapeHtml(place.id)}">
+      <span class="legend-dot ${who}-dot" aria-hidden="true"></span>
+      <button type="button" class="visited-name" data-action="open" title="Show on the globe">
+        <strong>${escapeHtml(name)}</strong><small>${escapeHtml(continent)}${date ? ` · ${escapeHtml(date)}` : ""}</small>
+      </button>
+      <label class="sr-only" for="who-${escapeHtml(place.id)}">Who visited ${escapeHtml(name)}</label>
+      <select class="visited-who" id="who-${escapeHtml(place.id)}" data-action="who">
+        ${["user1", "user2", "both"].map((value) => `<option value="${value}" ${value === who ? "selected" : ""}>${value === "both" ? "Both" : travelerNames[value]}</option>`).join("")}
+      </select>
+      <button type="button" class="visited-remove" data-action="remove" aria-label="Remove ${escapeHtml(name)}" title="Remove">×</button>
+    </li>`;
+  }).join("");
+}
+
+async function onVisitedAction(event) {
+  const row = event.target.closest(".visited-row");
+  const action = event.target.closest("[data-action]")?.dataset.action;
+  if (!row || !action) return;
+  if (event.type === "click" && action === "who") return;
+  const place = state.features.countries.find((item) => item.id === row.dataset.place);
+  const visit = state.visits.get(place.id);
+  if (action === "open") {
+    if (state.layer !== "countries") document.querySelector('[data-layer="countries"]').click();
+    openPlace(place);
+    const [lng, lat] = centroid(place.geometry);
+    state.globe?.pointOfView({ lat, lng, altitude: 1.6 }, 900);
+    document.querySelector(".explorer").scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+  row.querySelectorAll("select, button").forEach((control) => { control.disabled = true; });
+  try {
+    if (action === "who") {
+      await putVisit(place.id, { ...travelersFor(event.target.value), visitedOn: visit.visitedOn || null, notes: visit.notes || "" });
+      showStatus(`${place.properties.name} updated.`);
+    } else if (action === "remove") {
+      if (!window.confirm(`Remove ${place.properties.name} from the list? Its date and notes are deleted too.`)) {
+        row.querySelectorAll("select, button").forEach((control) => { control.disabled = false; });
+        return;
+      }
+      await putVisit(place.id, { user1: false, user2: false, visitedOn: null, notes: "" });
+      if (state.selected?.id === place.id) closePlace();
+      showStatus(`${place.properties.name} removed.`);
+    }
+  } catch (error) {
+    showStatus(`Could not update ${place.properties.name}: ${error.message}`, true);
+    renderVisitedList();
+  }
+}
+
+// Rough center of the largest ring, good enough to turn the globe toward a country.
+function centroid(geometry) {
+  const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
+  const ring = polygons.map((polygon) => polygon[0]).sort((a, b) => b.length - a.length)[0];
+  const sum = ring.reduce((acc, [lng, lat]) => [acc[0] + lng, acc[1] + lat], [0, 0]);
+  return [sum[0] / ring.length, sum[1] / ring.length];
 }
 
 function resizeGlobe() {
@@ -352,7 +538,7 @@ function showStatus(message, isError = false) {
   }, 5000);
 }
 
-document.querySelectorAll(".layer-button").forEach((button) => {
+document.querySelectorAll(".layer-button[data-layer]").forEach((button) => {
   button.addEventListener("click", async () => {
     const layer = button.dataset.layer;
     if (layer === state.layer) return;
@@ -377,6 +563,14 @@ document.querySelectorAll(".layer-button").forEach((button) => {
   });
 });
 ui.search.addEventListener("input", renderSearchResults);
+ui.visitedList.addEventListener("click", onVisitedAction);
+ui.visitedList.addEventListener("change", onVisitedAction);
+document.querySelectorAll("[data-visited]").forEach((button) => {
+  button.addEventListener("click", () => {
+    state.visitedFilter = button.dataset.visited;
+    renderVisitedList();
+  });
+});
 ui.statsUser.addEventListener("change", async () => {
   try {
     state.stats = await fetchJson(`/api/stats?user=${ui.statsUser.value}`);
