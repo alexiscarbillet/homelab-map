@@ -15,23 +15,23 @@
     "check": "node --check server.js && node --check tracing.mjs && node --check src/app.js && node --check src/main.js && node --check src/database.js && node --check scripts/build-map-data.js && node --check scripts/checkpoint.js && node --check scripts/compress-assets.js"
   },
   "devDependencies": {
-    "d3-geo": "^3.1.2",
-    "globe.gl": "^2.46.2",
-    "mapshaper": "^0.8.17",
-    "three": "^0.187.0",
-    "topojson-client": "^3.1.0",
-    "topojson-server": "^3.0.1",
-    "vite": "^8.4.1"
+    "d3-geo": "3.1.2",
+    "globe.gl": "2.46.2",
+    "mapshaper": "0.8.17",
+    "three": "0.187.0",
+    "topojson-client": "3.1.0",
+    "topojson-server": "3.0.1",
+    "vite": "8.4.1"
   },
   "dependencies": {
-    "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/context-async-hooks": "^3.1.2",
-    "@opentelemetry/core": "^3.1.2",
-    "@opentelemetry/exporter-trace-otlp-proto": "^0.302.0",
-    "@opentelemetry/instrumentation": "^0.302.0",
-    "@opentelemetry/instrumentation-http": "^0.302.0",
-    "@opentelemetry/instrumentation-undici": "^0.36.1",
-    "@opentelemetry/resources": "^3.1.2",
-    "@opentelemetry/sdk-trace": "^3.1.2"
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/context-async-hooks": "3.1.2",
+    "@opentelemetry/core": "3.1.2",
+    "@opentelemetry/exporter-trace-otlp-proto": "0.302.0",
+    "@opentelemetry/instrumentation": "0.302.0",
+    "@opentelemetry/instrumentation-http": "0.302.0",
+    "@opentelemetry/instrumentation-undici": "0.36.1",
+    "@opentelemetry/resources": "3.1.2",
+    "@opentelemetry/sdk-trace": "3.1.2"
   }
 }

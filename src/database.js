@@ -14,6 +14,8 @@ export const CONTINENTS = [
 ];
 
 export const TRAVELERS = ["user1", "user2"];
+export const DEFAULT_NAMES = { user1: "User 1", user2: "User 2" };
+export const MAX_NAME_LENGTH = 40;
 
 const dataDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../data");
 const defaultCatalogPath = path.join(dataDirectory, "catalog.json");
@@ -29,6 +31,9 @@ export function createDatabase(databasePath = process.env.DB_PATH || "./data/map
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA busy_timeout = 5000;
+  `);
+  migrateTravelerColumns(database);
+  database.exec(`
 
     CREATE TABLE IF NOT EXISTS places (
       id TEXT PRIMARY KEY,
@@ -52,10 +57,52 @@ export function createDatabase(databasePath = process.env.DB_PATH || "./data/map
     );
 
     CREATE INDEX IF NOT EXISTS places_continent_kind_idx ON places(continent, kind);
+
+    -- The two travelers' display names. Rows are created with the database; names change in the UI.
+    CREATE TABLE IF NOT EXISTS travelers (
+      id TEXT PRIMARY KEY CHECK (id IN ('user1', 'user2')),
+      name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND ${MAX_NAME_LENGTH}),
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
   `);
+  const createTraveler = database.prepare("INSERT OR IGNORE INTO travelers (id, name) VALUES (?, ?)");
+  for (const id of TRAVELERS) createTraveler.run(id, DEFAULT_NAMES[id]);
 
   seedPlaces(database, JSON.parse(readFileSync(catalogPath, "utf8")));
   return database;
+}
+
+// Databases created before the travelers were generic name their two visit columns after people.
+// They are the 2nd and 3rd columns of visits (after place_id): rename them by position.
+function migrateTravelerColumns(database) {
+  const columns = database.prepare("PRAGMA table_info(visits)").all().map((column) => column.name);
+  if (columns.length === 0 || columns.includes("user1")) return;
+  const [, first, second] = columns;
+  if (!first || !second || first === "visited_on" || second === "visited_on") {
+    throw new Error("The visits table has an unexpected layout; refusing to migrate it.");
+  }
+  const quote = (name) => `"${name.replaceAll('"', '""')}"`;
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    database.exec(`ALTER TABLE visits RENAME COLUMN ${quote(first)} TO user1`);
+    database.exec(`ALTER TABLE visits RENAME COLUMN ${quote(second)} TO user2`);
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function getTravelers(database) {
+  const rows = database.prepare("SELECT id, name FROM travelers").all();
+  return Object.fromEntries(TRAVELERS.map((id) => [id, rows.find((row) => row.id === id)?.name ?? DEFAULT_NAMES[id]]));
+}
+
+export function renameTraveler(database, id, name) {
+  database
+    .prepare("UPDATE travelers SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+    .run(name, id);
+  return getTravelers(database);
 }
 
 function seedPlaces(database, catalog) {

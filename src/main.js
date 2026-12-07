@@ -25,6 +25,7 @@ const ui = {
   visitedList: document.querySelector("#visited-list"),
 };
 
+// Display names live in the database (/api/travelers); "User 1"/"User 2" until renamed.
 const travelerNames = { user1: "User 1", user2: "User 2", both: "Together" };
 
 const state = {
@@ -63,10 +64,11 @@ async function fetchJson(url, options) {
 
 async function load() {
   try {
-    const [countriesTopology, visitData, stats, globeModule, threeModule] = await Promise.all([
+    const [countriesTopology, visitData, stats, travelerData, globeModule, threeModule] = await Promise.all([
       fetchJson("/data/countries.topojson"),
       fetchJson("/api/visits"),
       fetchJson("/api/stats?user=combined"),
+      fetchJson("/api/travelers"),
       import("globe.gl"),
       import("three"),
     ]);
@@ -77,6 +79,7 @@ async function load() {
     state.loadedLayers.add("countries");
     state.visits = new Map(visitData.visits.map((visit) => [visit.id, visit]));
     state.stats = stats;
+    applyNames(travelerData.travelers);
     setupAddForm();
     renderStats();
     renderVisitedList();
@@ -117,7 +120,7 @@ function initializeGlobe() {
     .polygonCapCurvatureResolution(2.5)
     .polygonLabel((place) => {
       const visit = state.visits.get(place.id);
-      const names = [visit?.user1 && "User 1", visit?.user2 && "User 2"].filter(Boolean);
+      const names = [visit?.user1 && travelerNames.user1, visit?.user2 && travelerNames.user2].filter(Boolean).map(escapeHtml);
       const owner = names.length ? names.join(" & ") : "Not yet visited";
       const subline = place.properties.kind === "region" ? place.properties.countryName : place.properties.continent;
       return `<div class="globe-tooltip"><strong>${escapeHtml(place.properties.name)}</strong><span>${escapeHtml(subline)} · ${owner}</span></div>`;
@@ -173,15 +176,26 @@ function renderStats() {
   document.querySelector("#world-coverage").textContent = `${travelers.combined.countriesPercent}%`;
   document.querySelector("#traveler-cards").innerHTML = ["user1", "user2"].map((user) => {
     const person = travelers[user];
-    const name = user === "user1" ? "User 1" : "User 2";
-    const userColor = user === "user1" ? "user1" : "user2";
+    const name = escapeHtml(travelerNames[user]);
+    const initial = escapeHtml([...travelerNames[user]][0].toLocaleUpperCase());
+    const userColor = user;
     return `
       <article class="traveler-card ${userColor}-card">
         <div class="traveler-card-top">
-          <span class="traveler-avatar ${userColor}-avatar">${name[0]}</span>
-          <div><h3>${name}</h3><span class="traveler-caption">traveler</span></div>
+          <span class="traveler-avatar ${userColor}-avatar">${initial}</span>
+          <div class="traveler-title">
+            <h3>${name}</h3>
+            <button type="button" class="rename-button" data-rename="${user}" aria-label="Rename ${name}" title="Rename">✎</button>
+            <span class="traveler-caption">traveler</span>
+          </div>
           <span class="traveler-percent">${person.countriesPercent}%</span>
         </div>
+        <form class="rename-form" data-rename-form="${user}" hidden>
+          <label class="sr-only" for="rename-${user}">New name for ${name}</label>
+          <input id="rename-${user}" name="name" maxlength="40" value="${name}" required />
+          <button type="submit" class="save-visit">Save</button>
+          <button type="button" class="text-button" data-rename-cancel>Cancel</button>
+        </form>
         <div class="traveler-measures">
           <div><strong>${person.countries.toLocaleString()}</strong><span>countries</span></div>
           <div><strong>${person.regions.toLocaleString()}</strong><span>regions</span></div>
@@ -283,11 +297,11 @@ function openPlace(place) {
           <legend>Who has been here?</legend>
           <label class="traveler-check user1-check">
             <input name="user1" type="checkbox" ${visit?.user1 ? "checked" : ""} />
-            <span class="check-mark"></span><span>User 1</span>
+            <span class="check-mark"></span><span>${escapeHtml(travelerNames.user1)}</span>
           </label>
           <label class="traveler-check user2-check">
             <input name="user2" type="checkbox" ${visit?.user2 ? "checked" : ""} />
-            <span class="check-mark"></span><span>User 2</span>
+            <span class="check-mark"></span><span>${escapeHtml(travelerNames.user2)}</span>
           </label>
         </fieldset>
         <label class="field-label" for="visited-on">Visit date <span>optional</span></label>
@@ -434,6 +448,56 @@ async function addCountry(event) {
   }
 }
 
+// Puts the stored names everywhere the page shows them (static labels marked data-name).
+function applyNames(names) {
+  travelerNames.user1 = names.user1;
+  travelerNames.user2 = names.user2;
+  document.querySelectorAll("[data-name]").forEach((element) => {
+    element.textContent = travelerNames[element.dataset.name];
+  });
+}
+
+async function renameTraveler(id, name) {
+  const response = await fetchJson(`/api/travelers/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  applyNames(response.travelers);
+  ui.addHint.textContent = "";
+  renderStats();
+  renderVisitedList();
+  renderSearchResults();
+  if (state.selected) openPlace(state.selected);
+  showStatus(`Saved the name ${response.travelers[id]}.`);
+}
+
+function onTravelerCards(event) {
+  const card = event.target.closest(".traveler-card");
+  if (!card) return;
+  const form = card.querySelector("[data-rename-form]");
+  if (event.type === "click" && event.target.closest("[data-rename]")) {
+    form.hidden = false;
+    form.querySelector("input").select();
+    return;
+  }
+  if (event.type === "click" && event.target.closest("[data-rename-cancel]")) {
+    form.hidden = true;
+    return;
+  }
+  if (event.type === "submit") {
+    event.preventDefault();
+    const input = form.querySelector("input");
+    const button = form.querySelector("button[type=submit]");
+    button.disabled = true;
+    renameTraveler(form.dataset.renameForm, input.value).catch((error) => {
+      showStatus(`Could not rename: ${error.message}`, true);
+      button.disabled = false;
+      input.focus();
+    });
+  }
+}
+
 function formatDate(value) {
   if (!value) return "";
   return new Date(`${value}T00:00:00Z`).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
@@ -459,7 +523,7 @@ function renderVisitedList() {
   if (!rows.length) {
     ui.visitedList.innerHTML = `<li class="visited-empty">${filter === "all"
       ? "No countries yet. Add the first one with the form."
-      : `No countries for ${filter === "both" ? "the two of you together" : travelerNames[filter]} yet.`}</li>`;
+      : `No countries for ${filter === "both" ? "the two of you together" : escapeHtml(travelerNames[filter])} yet.`}</li>`;
     return;
   }
   ui.visitedList.innerHTML = rows.map(({ place, visit }) => {
@@ -473,7 +537,7 @@ function renderVisitedList() {
       </button>
       <label class="sr-only" for="who-${escapeHtml(place.id)}">Who visited ${escapeHtml(name)}</label>
       <select class="visited-who" id="who-${escapeHtml(place.id)}" data-action="who">
-        ${["user1", "user2", "both"].map((value) => `<option value="${value}" ${value === who ? "selected" : ""}>${value === "both" ? "Both" : travelerNames[value]}</option>`).join("")}
+        ${["user1", "user2", "both"].map((value) => `<option value="${value}" ${value === who ? "selected" : ""}>${value === "both" ? "Both" : escapeHtml(travelerNames[value])}</option>`).join("")}
       </select>
       <button type="button" class="visited-remove" data-action="remove" aria-label="Remove ${escapeHtml(name)}" title="Remove">×</button>
     </li>`;
@@ -564,6 +628,8 @@ document.querySelectorAll(".layer-button[data-layer]").forEach((button) => {
 });
 ui.search.addEventListener("input", renderSearchResults);
 ui.visitedList.addEventListener("click", onVisitedAction);
+document.querySelector("#traveler-cards").addEventListener("click", onTravelerCards);
+document.querySelector("#traveler-cards").addEventListener("submit", onTravelerCards);
 ui.visitedList.addEventListener("change", onVisitedAction);
 document.querySelectorAll("[data-visited]").forEach((button) => {
   button.addEventListener("click", () => {

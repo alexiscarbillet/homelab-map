@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createDatabase, getStats, getVisits } from "../src/database.js";
+import { createDatabase, getStats, getTravelers, getVisits, renameTraveler } from "../src/database.js";
 
 test("seeds all Natural Earth places and calculates user and continent totals", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "homelab-map-db-"));
@@ -53,6 +53,56 @@ test("seeds all Natural Earth places and calculates user and continent totals", 
       assert.equal(getStats(reopened).travelers.both.regions, 1);
     } finally {
       reopened.close();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("migrates a database whose visit columns were named after people, keeping visits and names", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const directory = mkdtempSync(path.join(tmpdir(), "homelab-map-migrate-"));
+  const databasePath = path.join(directory, "map.db");
+  try {
+    const legacy = new DatabaseSync(databasePath);
+    legacy.exec(`
+      CREATE TABLE places (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('country', 'region')),
+        name TEXT NOT NULL, continent TEXT NOT NULL, country_id TEXT NOT NULL, country_name TEXT NOT NULL,
+        code TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT '');
+      CREATE TABLE visits (place_id TEXT PRIMARY KEY REFERENCES places(id),
+        first_person INTEGER NOT NULL DEFAULT 0 CHECK (first_person IN (0, 1)),
+        second_person INTEGER NOT NULL DEFAULT 0 CHECK (second_person IN (0, 1)),
+        visited_on TEXT, notes TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CHECK (first_person = 1 OR second_person = 1));
+      INSERT INTO places VALUES ('country:BRA', 'country', 'Brazil', 'South America', 'country:BRA', 'Brazil', 'BRA', '');
+      INSERT INTO visits (place_id, first_person, second_person, visited_on) VALUES ('country:BRA', 1, 0, '2024-06-11');
+    `);
+    legacy.close();
+
+    const database = createDatabase(databasePath);
+    try {
+      assert.deepEqual(getVisits(database).map(({ id, user1, user2, visitedOn }) => ({ id, user1, user2, visitedOn })),
+        [{ id: "country:BRA", user1: 1, user2: 0, visitedOn: "2024-06-11" }]);
+      const schema = database.prepare("SELECT sql FROM sqlite_master WHERE name = 'visits'").get().sql;
+      assert.match(schema, /CHECK \(user1 = 1 OR user2 = 1\)/);
+      assert.doesNotMatch(schema, /person/);
+      assert.deepEqual(getTravelers(database), { user1: "User 1", user2: "User 2" });
+      assert.throws(() => database.prepare("INSERT INTO visits (place_id, user1, user2) VALUES ('country:BRA', 0, 0)").run());
+    } finally {
+      database.close();
+    }
+    const reopened = createDatabase(databasePath);
+    try {
+      renameTraveler(reopened, "user1", "Robin");
+      assert.equal(getTravelers(reopened).user1, "Robin");
+    } finally {
+      reopened.close();
+    }
+    const again = createDatabase(databasePath);
+    try {
+      assert.equal(getTravelers(again).user1, "Robin", "a restart must not reset renamed travelers");
+    } finally {
+      again.close();
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });

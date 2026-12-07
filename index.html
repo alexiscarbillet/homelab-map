@@ -6,9 +6,9 @@
     <meta name="theme-color" content="#08131c" />
     <meta
       name="description"
-      content="A shared travel atlas for User 1 and User 2."
+      content="A shared travel atlas for two."
     />
-    <title>Our Atlas — User 1 &amp; User 2</title>
+    <title>Our Atlas</title>
   </head>
   <body>
     <div class="page-shell">
@@ -19,7 +19,7 @@
         </a>
         <div class="topbar-note">
           <span class="live-dot" aria-hidden="true"></span>
-          <span>User 1 <b>&amp;</b> User 2's travel journal</span>
+          <span><span data-name="user1">User 1</span> <b>&amp;</b> <span data-name="user2">User 2</span> · travel journal</span>
         </div>
       </header>
 
@@ -95,8 +95,8 @@
             <datalist id="country-options"></datalist>
             <fieldset class="who-switch">
               <legend class="field-label">Who visited?</legend>
-              <label class="who-option user1-option"><input type="radio" name="who" value="user1" checked /><span>User 1</span></label>
-              <label class="who-option user2-option"><input type="radio" name="who" value="user2" /><span>User 2</span></label>
+              <label class="who-option user1-option"><input type="radio" name="who" value="user1" checked /><span data-name="user1">User 1</span></label>
+              <label class="who-option user2-option"><input type="radio" name="who" value="user2" /><span data-name="user2">User 2</span></label>
               <label class="who-option both-option"><input type="radio" name="who" value="both" /><span>Both of us</span></label>
             </fieldset>
             <label class="field-label" for="add-date">Visit date <span>optional</span></label>
@@ -115,8 +115,8 @@
               </div>
               <div class="layer-switch" role="group" aria-label="Show countries visited by">
                 <button type="button" class="layer-button active" data-visited="all" aria-pressed="true">All</button>
-                <button type="button" class="layer-button" data-visited="user1" aria-pressed="false">User 1</button>
-                <button type="button" class="layer-button" data-visited="user2" aria-pressed="false">User 2</button>
+                <button type="button" class="layer-button" data-visited="user1" aria-pressed="false" data-name="user1">User 1</button>
+                <button type="button" class="layer-button" data-visited="user2" aria-pressed="false" data-name="user2">User 2</button>
                 <button type="button" class="layer-button" data-visited="both" aria-pressed="false">Together</button>
               </div>
             </div>
@@ -151,8 +151,8 @@
                 <button type="button" id="reset-view" class="text-button">Reset view</button>
               </div>
               <div class="legend" aria-label="Map colors">
-                <span><i class="legend-dot user1-dot"></i>User 1</span>
-                <span><i class="legend-dot user2-dot"></i>User 2</span>
+                <span><i class="legend-dot user1-dot"></i><span data-name="user1">User 1</span></span>
+                <span><i class="legend-dot user2-dot"></i><span data-name="user2">User 2</span></span>
                 <span><i class="legend-dot both-dot"></i>Together</span>
                 <span><i class="legend-dot unvisited-dot"></i>Not yet</span>
               </div>
@@ -196,8 +196,8 @@
                   <span class="sr-only">Traveler statistics</span>
                   <select id="continent-traveler">
                     <option value="combined">Together</option>
-                    <option value="user1">User 1</option>
-                    <option value="user2">User 2</option>
+                    <option value="user1" data-name="user1">User 1</option>
+                    <option value="user2" data-name="user2">User 2</option>
                     <option value="both">Both</option>
                   </select>
                 </label>

@@ -1,6 +1,6 @@
 # homelab-map
 
-A private travel atlas for User 1 and User 2: rotate a self-hosted 3D globe,
+A private travel atlas for two travelers: rotate a self-hosted 3D globe,
 mark countries and first-level regions, and compare solo and shared travel.
 
 ## What is included
@@ -11,9 +11,12 @@ mark countries and first-level regions, and compare solo and shared travel.
   app makes no map-tile, geocoding, font, or map-API requests to third parties.
 - Per-place traveler attribution, optional visit date and notes, with changes
   saved to SQLite.
-- An "Add a country" form (country, User 1 / User 2 / both, optional date) and
+- Two travelers, created with the database as "User 1" and "User 2". Rename
+  them with the ✎ button on their card; the names are stored in SQLite. The code
+  and repository contain no personal names.
+- An "Add a country" form (country, either traveler or both, optional date) and
   a visited-countries list to filter, change who visited, or remove a country.
-  Adding never removes a traveler: adding User 2 to an User 1 country makes it
+  Adding never removes a traveler: adding User 2 to a User 1 country makes it
   shared.
 - Country, region, traveler, shared/solo, and continent statistics.
 - HTTP health checks, Prometheus metrics, structured JSON request logs, a
@@ -78,6 +81,9 @@ The API is intentionally small:
 - `GET /healthz` — database-backed health check.
 - `GET /api/visits` — current visit attribution.
 - `GET /api/stats?user=user1|user2|both|combined` — counts and percentages.
+- `GET /api/travelers` — the two travelers' display names, `{ "user1": "User 1", "user2": "User 2" }`
+  until renamed.
+- `PUT /api/travelers/:id` — rename `user1` or `user2`: `{ "name": "…" }` (1–40 characters).
 - `PUT /api/visits/:placeId` — save `{ "user1": boolean, "user2": boolean,
   "visitedOn": "YYYY-MM-DD" | null, "notes": string }`.
 - `GET /metrics` — Prometheus request/error/latency, SQLite file/WAL health,

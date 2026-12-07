@@ -129,3 +129,33 @@ test("clears unvisited places and exports database, domain, and HTTP metrics", a
   assert.match(metrics, /homelab_map_http_request_duration_seconds_count/);
   assert.match(metrics, /homelab_map_http_errors_total\{route="\/api\/visits\/:id",status="400"\} 1/);
 });
+
+test("creates the two travelers with default names and lets them be renamed", async () => {
+  const initial = await fetch(`${baseUrl}/api/travelers`).then((response) => response.json());
+  assert.deepEqual(initial.travelers, { user1: "User 1", user2: "User 2" });
+
+  const renamed = await fetch(`${baseUrl}/api/travelers/user2`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "  Sam   Lee " }),
+  });
+  assert.equal(renamed.status, 200);
+  assert.deepEqual((await renamed.json()).travelers, { user1: "User 1", user2: "Sam Lee" });
+
+  for (const name of ["", "   ", "x".repeat(41), "<b>", 7]) {
+    const rejected = await fetch(`${baseUrl}/api/travelers/user1`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    assert.equal(rejected.status, 400, `name ${JSON.stringify(name)} should be rejected`);
+  }
+  const unknown = await fetch(`${baseUrl}/api/travelers/user3`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Guest" }),
+  });
+  assert.equal(unknown.status, 404);
+  const after = await fetch(`${baseUrl}/api/travelers`).then((response) => response.json());
+  assert.equal(after.travelers.user1, "User 1");
+});

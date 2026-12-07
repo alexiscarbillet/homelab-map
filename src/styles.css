@@ -298,6 +298,54 @@ h1 span {
   font-size: 9px;
 }
 
+.traveler-title {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 5px;
+}
+
+.traveler-title h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+.traveler-title .traveler-caption { flex-basis: 100%; }
+
+.rename-button {
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--soft);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.rename-button:hover,
+.rename-button:focus-visible { color: #e1f4fb; }
+
+.rename-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.rename-form[hidden] { display: none; }
+
+.rename-form input {
+  min-width: 0;
+  flex: 1;
+  height: 30px;
+  padding: 5px 8px;
+  border: 1px solid rgba(165, 190, 201, 0.2);
+  border-radius: 6px;
+  background: #0b1821;
+  color: #e8eff1;
+  font-size: 11px;
+}
+
+.rename-form .save-visit { padding: 7px 10px; }
+
 .traveler-percent {
   margin-left: auto;
   color: #d8e1e4;

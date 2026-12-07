@@ -1,7 +1,7 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStats, getVisits } from "./database.js";
+import { MAX_NAME_LENGTH, TRAVELERS, getStats, getTravelers, getVisits, renameTraveler } from "./database.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const defaultStaticDirectory = existsSync(path.join(root, "dist"))
@@ -120,6 +120,20 @@ async function routeRequest(request, response, url, { database, databasePath, me
     return;
   }
 
+  if (request.method === "GET" && url.pathname === "/api/travelers") {
+    sendJson(response, 200, { travelers: getTravelers(database) });
+    return;
+  }
+
+  const travelerMatch = url.pathname.match(/^\/api\/travelers\/([^/]+)$/);
+  if (travelerMatch && request.method === "PUT") {
+    const id = travelerMatch[1];
+    if (!TRAVELERS.includes(id)) throw httpError(404, "Traveler not found.");
+    const name = validateName((await readJson(request))?.name);
+    sendJson(response, 200, { travelers: renameTraveler(database, id, name) });
+    return;
+  }
+
   if (request.method === "GET" && url.pathname === "/api/stats") {
     const selectedUser = url.searchParams.get("user") || "combined";
     if (!allowedStatsUsers.has(selectedUser)) {
@@ -166,6 +180,16 @@ async function routeRequest(request, response, url, { database, databasePath, me
   }
 
   throw httpError(404, "Not found.");
+}
+
+function validateName(value) {
+  if (typeof value !== "string") throw httpError(400, "name must be a string.");
+  const name = value.normalize("NFC").replace(/\s+/g, " ").trim();
+  if (name.length < 1 || name.length > MAX_NAME_LENGTH) {
+    throw httpError(400, `name must be between 1 and ${MAX_NAME_LENGTH} characters.`);
+  }
+  if (/[\p{Cc}\p{Cf}<>]/u.test(name)) throw httpError(400, "name contains characters that are not allowed.");
+  return name;
 }
 
 function validateVisit(value) {
@@ -346,6 +370,8 @@ function metricRoute(method, pathname) {
   if (/^\/api\/visits\/[^/]+$/.test(pathname)) return "/api/visits/:id";
   if (pathname === "/api/visits") return "/api/visits";
   if (pathname === "/api/stats") return "/api/stats";
+  if (pathname === "/api/travelers") return "/api/travelers";
+  if (/^\/api\/travelers\/[^/]+$/.test(pathname)) return "/api/travelers/:id";
   if (pathname.startsWith("/api/")) return "api_other";
   return method === "GET" || method === "HEAD" ? "static" : "other";
 }
