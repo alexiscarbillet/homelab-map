@@ -2,6 +2,7 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MAX_NAME_LENGTH, TRAVELERS, getStats, getTravelers, getVisits, renameTraveler } from "./database.js";
+import { authzMetrics, identityFromRequest, recordDenied } from "./identity.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const defaultStaticDirectory = existsSync(path.join(root, "dist"))
@@ -14,14 +15,12 @@ export function createApp({
   database,
   databasePath = process.env.DB_PATH || "./data/map.db",
   staticDirectory = defaultStaticDirectory,
+  env = process.env,
+  metrics = createMetrics(),
 }) {
   if (!database) throw new Error("A SQLite database instance is required.");
 
-  const metrics = {
-    requests: new Map(),
-    errors: new Map(),
-    durations: new Map(),
-  };
+  const separateMetrics = Boolean(env.METRICS_PORT);
 
   return async function handleRequest(request, response) {
     const started = process.hrtime.bigint();
@@ -50,6 +49,8 @@ export function createApp({
         databasePath,
         metrics,
         staticDirectory,
+        env,
+        separateMetrics,
       });
     } catch (error) {
       const status = error.statusCode || 500;
@@ -102,17 +103,63 @@ export function createApp({
   };
 }
 
-async function routeRequest(request, response, url, { database, databasePath, metrics, staticDirectory }) {
+// HTTP counters shared by the app handler and the metrics handler.
+export function createMetrics() {
+  return { requests: new Map(), errors: new Map(), durations: new Map() };
+}
+
+// Only Prometheus metrics, on their own port (METRICS_PORT) so the user port can stay reachable
+// from Traefik only. Pass the same `metrics` object as the app's.
+export function createMetricsHandler({ database, databasePath, metrics }) {
+  return function handleMetrics(request, response) {
+    const { pathname } = new URL(request.url, "http://localhost");
+    if (request.method === "GET" && pathname === "/metrics") {
+      response.writeHead(200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" });
+      response.end(getPrometheusMetrics(database, databasePath, metrics));
+      return;
+    }
+    sendJson(response, 404, { error: "Not found." });
+  };
+}
+
+// Certificate sign-in (src/identity.js, homelab-docs app-identity.md): one shared household
+// atlas. Every personal certificate can read and write it (visits, traveler names); the admin role
+// adds nothing here because the app has no admin-only feature. Device certificates and no
+// certificate get 401.
+function requireIdentity(request, env, action, pathname) {
+  const identity = identityFromRequest(request, env);
+  if (!identity) {
+    recordDenied({ reason: "unauthenticated", action, path: pathname });
+    throw httpError(401, "Open this page with your personal lab certificate.");
+  }
+  return identity;
+}
+
+async function routeRequest(request, response, url, { database, databasePath, metrics, staticDirectory, env, separateMetrics }) {
   if (request.method === "GET" && url.pathname === "/healthz") {
     database.prepare("SELECT 1").get();
     sendJson(response, 200, { status: "ok" });
     return;
   }
 
-  if (request.method === "GET" && url.pathname === "/metrics") {
-    response.writeHead(200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" });
-    response.end(getPrometheusMetrics(database, databasePath, metrics));
-    return;
+  if (url.pathname === "/metrics") {
+    // With METRICS_PORT the metrics live on their own port; answer 404 here rather than letting the
+    // static fallback serve index.html.
+    if (separateMetrics) throw httpError(404, "Not found.");
+    if (request.method === "GET") {
+      response.writeHead(200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" });
+      response.end(getPrometheusMetrics(database, databasePath, metrics));
+      return;
+    }
+  }
+
+  if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+    const action = url.pathname === "/api/me" ? "me.read" : "map.api";
+    const identity = requireIdentity(request, env, action, url.pathname);
+    if (request.method === "GET" && url.pathname === "/api/me") {
+      sendJson(response, 200, { user: { username: identity.user, role: identity.role } });
+      return;
+    }
   }
 
   if (request.method === "GET" && url.pathname === "/api/visits") {
@@ -362,7 +409,7 @@ export function getPrometheusMetrics(database, databasePath, metrics = { request
     );
   }
 
-  return `${lines.join("\n")}\n`;
+  return `${lines.join("\n")}\n${authzMetrics()}`;
 }
 
 function metricRoute(method, pathname) {
@@ -371,6 +418,7 @@ function metricRoute(method, pathname) {
   if (pathname === "/api/visits") return "/api/visits";
   if (pathname === "/api/stats") return "/api/stats";
   if (pathname === "/api/travelers") return "/api/travelers";
+  if (pathname === "/api/me") return "/api/me";
   if (/^\/api\/travelers\/[^/]+$/.test(pathname)) return "/api/travelers/:id";
   if (pathname.startsWith("/api/")) return "api_other";
   return method === "GET" || method === "HEAD" ? "static" : "other";

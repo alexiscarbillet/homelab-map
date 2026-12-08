@@ -12,7 +12,7 @@
     "build": "vite build && node scripts/compress-assets.js",
     "build:data": "node scripts/build-map-data.js",
     "test": "node --test",
-    "check": "node --check server.js && node --check tracing.mjs && node --check src/app.js && node --check src/main.js && node --check src/database.js && node --check scripts/build-map-data.js && node --check scripts/checkpoint.js && node --check scripts/compress-assets.js"
+    "check": "node --check server.js && node --check tracing.mjs && node --check src/app.js && node --check src/main.js && node --check src/database.js && node --check src/identity.js && node --check scripts/build-map-data.js && node --check scripts/checkpoint.js && node --check scripts/compress-assets.js"
   },
   "devDependencies": {
     "d3-geo": "3.1.2",

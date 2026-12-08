@@ -22,7 +22,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --chown=1000:1000 server.js tracing.mjs ./
-COPY --chown=1000:1000 src/app.js src/database.js ./src/
+COPY --chown=1000:1000 src/app.js src/database.js src/identity.js ./src/
 COPY --chown=1000:1000 scripts/checkpoint.js ./scripts/checkpoint.js
 COPY --chown=1000:1000 data/catalog.json ./data/catalog.json
 COPY --from=build --chown=1000:1000 /app/dist ./dist

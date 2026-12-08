@@ -16,7 +16,9 @@ before(async () => {
   directory = mkdtempSync(path.join(tmpdir(), "homelab-map-api-"));
   const databasePath = path.join(directory, "map.db");
   database = createDatabase(databasePath);
-  server = createServer(createApp({ database, databasePath }));
+  // Signed in as a member through DEV_IDENTITY (honoured only without IDENTITY_REQUIRED);
+  // certificate handling itself is covered in identity.test.js.
+  server = createServer(createApp({ database, databasePath, env: { DEV_IDENTITY: "member:bob" } }));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   baseUrl = `http://127.0.0.1:${server.address().port}`;
 });

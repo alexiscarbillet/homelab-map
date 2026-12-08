@@ -55,10 +55,17 @@ intermediate GeoJSON are ignored by Git.
 Requires Node.js 24 or newer. No runtime npm package is needed by the server;
 the frontend and GIS build tools are development dependencies.
 
+In the homelab, Traefik checks the household client certificate and passes its
+name (CN) and role (OU) to the app; `src/identity.js` (the same file in every
+homelab app) reads them only when `IDENTITY_REQUIRED=true`. Every `/api/` route
+then answers 401 without a personal certificate. It is one shared household
+atlas: admin and members have the same rights (the app has no admin-only
+feature). Locally, pretend to be someone instead:
+
 ```sh
 npm ci
 npm run build
-npm start
+DEV_IDENTITY=member:alice npm start
 ```
 
 Open [http://localhost:8080](http://localhost:8080). For frontend development,
@@ -79,6 +86,7 @@ The map PVC is ReadWriteOnce.
 The API is intentionally small:
 
 - `GET /healthz` — database-backed health check.
+- `GET /api/me` — the person and role from the certificate.
 - `GET /api/visits` — current visit attribution.
 - `GET /api/stats?user=user1|user2|both|combined` — counts and percentages.
 - `GET /api/travelers` — the two travelers' display names, `{ "user1": "User 1", "user2": "User 2" }`
@@ -87,7 +95,9 @@ The API is intentionally small:
 - `PUT /api/visits/:placeId` — save `{ "user1": boolean, "user2": boolean,
   "visitedOn": "YYYY-MM-DD" | null, "notes": string }`.
 - `GET /metrics` — Prometheus request/error/latency, SQLite file/WAL health,
-  and visited country/region gauges by traveler and continent.
+  visited country/region gauges by traveler and continent, and
+  `homelab_authz_denied_total`. With `METRICS_PORT` set, it is served only on
+  that port (the user port answers 404).
 
 Unmarking both travelers removes the visit record. Dates and notes belong to
 the place record and are shared; they are not separately attributed per
