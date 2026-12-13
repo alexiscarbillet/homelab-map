@@ -111,7 +111,7 @@
             </select>
             <fieldset class="who-switch">
               <legend class="field-label">Who visited?</legend>
-              <label class="who-option user1-option"><input type="radio" name="who" value="user1" checked /><span data-name="user1">User 1</span></label>
+              <label class="who-option user1-option"><input type="radio" name="who" value="user1" /><span data-name="user1">User 1</span></label>
               <label class="who-option user2-option"><input type="radio" name="who" value="user2" /><span data-name="user2">User 2</span></label>
               <label class="who-option both-option"><input type="radio" name="who" value="both" /><span>Both of us</span></label>
             </fieldset>
@@ -136,9 +136,10 @@
                 <button type="button" class="layer-button" data-visited="both" aria-pressed="false">Together</button>
               </div>
             </div>
-            <ul class="visited-list" id="visited-list" aria-live="polite">
-              <li class="visited-empty">Loading…</li>
-            </ul>
+            <details class="visited-fold" id="visited-fold">
+              <summary id="visited-summary">Loading…</summary>
+              <ul class="visited-list" id="visited-list"></ul>
+            </details>
           </section>
         </section>
 
@@ -150,17 +151,23 @@
                   <p class="eyebrow">Explore the map</p>
                   <h2>Our world</h2>
                 </div>
-                <button type="button" id="toggle-rotation" class="outline-button" disabled>Stop rotation</button>
+                <div class="globe-controls">
+                  <div class="layer-switch" role="group" aria-label="Show on the globe">
+                    <button type="button" class="layer-button active" data-view="regions" aria-pressed="true">Regions</button>
+                    <button type="button" class="layer-button" data-view="countries" aria-pressed="false">Countries</button>
+                  </div>
+                  <button type="button" id="toggle-rotation" class="outline-button" disabled>Stop rotation</button>
+                </div>
               </div>
               <div class="globe-stage">
-                <div id="globe" class="globe-view" role="img" aria-label="Interactive 3D globe. Drag to rotate and select a region.">
+                <div id="globe" class="globe-view" role="img" aria-label="Interactive 3D globe. Drag to rotate and select a region or a country.">
                   <div class="globe-loading">Preparing the globe…</div>
                 </div>
                 <div id="globe-tooltip" class="globe-tooltip" aria-hidden="true" hidden></div>
-                <div id="globe-pick" class="globe-pick" role="group" aria-label="Selected region" hidden></div>
+                <div id="globe-pick" class="globe-pick" role="group" aria-label="Selected place" hidden></div>
               </div>
               <div class="globe-footer">
-                <span>Drag to rotate <i>·</i> Scroll or pinch to zoom <i>·</i> Select a region to add it</span>
+                <span>Drag to rotate <i>·</i> Scroll or pinch to zoom <i>·</i> <b id="globe-hint">Select a region to add it</b></span>
                 <button type="button" id="reset-view" class="text-button">Reset view</button>
               </div>
               <div class="legend" aria-label="Map colors">

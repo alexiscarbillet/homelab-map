@@ -1,5 +1,6 @@
 import { feature, mesh } from "topojson-client";
-import { findRegion, ringsOf } from "./geometry.js";
+import { findRegion, outlineOf, ringsOf } from "./geometry.js";
+import { otherTraveler, whyRefused } from "./permissions.js";
 import "./styles.css";
 
 const colors = {
@@ -28,6 +29,8 @@ const ui = {
   tooltip: document.querySelector("#globe-tooltip"),
   globePick: document.querySelector("#globe-pick"),
   rotation: document.querySelector("#toggle-rotation"),
+  globeHint: document.querySelector("#globe-hint"),
+  visitedSummary: document.querySelector("#visited-summary"),
   editNames: document.querySelector("#edit-names"),
   namesForm: document.querySelector("#names-form"),
   namesHint: document.querySelector("#names-hint"),
@@ -40,7 +43,11 @@ const state = {
   regions: [],
   countries: [], // { id, name, continent, regions }, built from the regions
   visits: new Map(),
+  me: null, // "user1" or "user2", from the certificate; null can only look
   selected: null,
+  view: "regions", // or "countries": which shapes the globe shows. Visits are always per region.
+  selectedCountry: null,
+  openCountries: new Set(), // unfolded in the visited list
   stats: null,
   globe: null,
   visitedFilter: "all",
@@ -83,21 +90,24 @@ async function fetchJson(url, options) {
 
 async function load() {
   try {
-    const [topology, visitData, stats, travelerData, globeModule, threeModule] = await Promise.all([
+    const [topology, visitData, stats, travelerData, account, globeModule, threeModule] = await Promise.all([
       fetchJson("/data/regions.topojson"),
       fetchJson("/api/visits"),
       fetchJson("/api/stats?user=combined"),
       fetchJson("/api/travelers"),
+      fetchJson("/api/me"),
       import("globe.gl"),
       import("three"),
     ]);
 
     state.globeFactory = globeModule.default;
+    state.topology = topology;
     state.regions = feature(topology, topology.objects.regions).features;
     state.countries = groupByCountry(state.regions);
     state.visits = new Map(visitData.visits.map((visit) => [visit.id, visit]));
     state.stats = stats;
     applyNames(travelerData.travelers);
+    applyRights(account.traveler);
     setupAddForm();
     renderStats();
     renderVisitedList();
@@ -155,21 +165,27 @@ function initializeGlobe(three, topology) {
     .polygonGeoJsonGeometry((item) => item.geometry)
     .polygonCapColor(placeColor)
     .polygonSideColor((place) => `${placeColor(place)}55`)
-    .polygonStrokeColor((place) => (place.id === state.selected?.id ? "#fff0ce" : "#d5e3e8"))
-    .polygonAltitude((place) => (place.id === state.selected?.id ? 0.012 : 0.004))
+    .polygonStrokeColor((place) => (isSelected(place) ? "#fff0ce" : "#d5e3e8"))
+    .polygonAltitude((place) => (isSelected(place) ? 0.012 : 0.004))
     .polygonCapCurvatureResolution(2)
-    .onPolygonClick((place) => openPlace(place))
+    .onPolygonClick((place) => {
+      if (state.view === "countries") openCountry(place.id);
+      else openPlace(place);
+    })
     .onGlobeClick(({ lat, lng }) => {
       const place = findRegion(state.regions, lng, lat);
-      if (place) openPlace(place);
+      if (!place) return;
+      if (state.view === "countries") openCountry(place.properties.countryId);
+      else openPlace(place);
     });
 
   const shapes = topology.objects.regions;
   const sameCountry = (a, b) => a.properties.countryId === b.properties.countryId;
   const regionBorders = mesh(topology, shapes, (a, b) => a !== b && sameCountry(a, b));
   const countryBorders = mesh(topology, shapes, (a, b) => a === b || !sameCountry(a, b));
+  state.regionLines = borderLines(three, regionBorders, "#7f9aa4", 0.4);
   state.globe.scene().add(
-    borderLines(three, regionBorders, "#7f9aa4", 0.4),
+    state.regionLines,
     borderLines(three, countryBorders, "#a9c3cd", 0.75),
   );
   setupTooltip();
@@ -237,7 +253,7 @@ function borderLines(three, { coordinates }, color, opacity) {
   return new three.LineSegments(geometry, new three.LineBasicMaterial({ color, opacity, transparent: true }));
 }
 
-// Names the region under the mouse. Touch screens have no hover: a tap opens the card instead.
+// Names the region (or country) under the mouse. Touch screens have no hover: a tap opens the card instead.
 function setupTooltip() {
   let pending = null;
   const hide = () => {
@@ -252,8 +268,10 @@ function setupTooltip() {
     const place = point && findRegion(state.regions, point.lng, point.lat);
     ui.tooltip.hidden = !place;
     if (!place) return;
-    const { name, countryName } = place.properties;
-    ui.tooltip.innerHTML = `<strong>${escapeHtml(name)}</strong><span>${escapeHtml(countryName)} · ${escapeHtml(visitedBy(state.visits.get(place.id)))}</span>`;
+    const { name, countryName, countryId } = place.properties;
+    ui.tooltip.innerHTML = state.view === "countries"
+      ? `<strong>${escapeHtml(countryName)}</strong><span>${escapeHtml(countrySummary(countryById(countryId)))}</span>`
+      : `<strong>${escapeHtml(name)}</strong><span>${escapeHtml(countryName)} · ${escapeHtml(visitedBy(state.visits.get(place.id)))}</span>`;
     ui.tooltip.style.left = `${Math.max(0, Math.min(x + 14, ui.globe.clientWidth - ui.tooltip.offsetWidth - 6))}px`;
     ui.tooltip.style.top = `${Math.max(0, Math.min(y + 14, ui.globe.clientHeight - ui.tooltip.offsetHeight - 6))}px`;
   };
@@ -285,9 +303,61 @@ function toggleRotation() {
   renderRotation();
 }
 
-// Redraws the visited and selected regions after a visit or the selection changed.
+// Redraws the visited and selected shapes after a visit, the selection or the view changed.
 function refreshGlobe() {
-  state.globe?.polygonsData(state.regions.filter((place) => state.visits.has(place.id) || place === state.selected));
+  if (!state.globe) return;
+  const shapes = state.view === "countries"
+    ? state.countries.filter((country) => countryVisit(country) || country === state.selectedCountry).map(countryShape)
+    : state.regions.filter((place) => state.visits.has(place.id) || place === state.selected);
+  state.regionLines.visible = state.view === "regions";
+  // Wider triangles: a whole country needs far more of them than a region.
+  state.globe.polygonCapCurvatureResolution(state.view === "countries" ? 5 : 2).polygonsData(shapes);
+}
+
+function setView(view) {
+  if (state.view === view) return;
+  state.view = view;
+  state.selectedCountry = null;
+  document.querySelectorAll("[data-view]").forEach((button) => {
+    const active = button.dataset.view === view;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  ui.globeHint.textContent = view === "countries" ? "Select a country to see its regions" : "Select a region to add it";
+  ui.tooltip.hidden = true;
+  if (state.selected) closePlace(); // also redraws
+  else {
+    renderGlobePick();
+    refreshGlobe();
+  }
+}
+
+function countryById(id) {
+  return state.countries.find((country) => country.id === id) ?? null;
+}
+
+function countryShape(country) {
+  country.shape ??= { id: country.id, geometry: outlineOf(state.topology, country.id) };
+  return country.shape;
+}
+
+// A country is visited by whoever has been to at least one of its regions. Marks made on a whole
+// country by older versions still count, as in the statistics.
+function countryVisit(country) {
+  const visits = [country, ...country.regions].map((place) => state.visits.get(place.id)).filter(Boolean);
+  return visits.length
+    ? { user1: visits.some((visit) => visit.user1), user2: visits.some((visit) => visit.user2) }
+    : null;
+}
+
+function visitedRegions(country) {
+  return country.regions.filter((place) => state.visits.has(place.id));
+}
+
+function countrySummary(country) {
+  const visit = countryVisit(country);
+  if (!visit) return "Not yet visited";
+  return `${visitedRegions(country).length} of ${country.regions.length} regions · ${visitedBy(visit)}`;
 }
 
 function lookAt(regions, altitude) {
@@ -297,9 +367,15 @@ function lookAt(regions, altitude) {
   state.globe?.pointOfView({ lat: middle(centers.map(([, lat]) => lat)), lng: middle(centers.map(([lng]) => lng)), altitude }, 900);
 }
 
+function isSelected(place) {
+  return place.id === (state.selected ?? state.selectedCountry)?.id;
+}
+
+// `place` is a region, or the shape of a country in the country view.
 function placeColor(place) {
-  if (place.id === state.selected?.id) return colors.selected;
-  const visit = state.visits.get(place.id);
+  if (isSelected(place)) return colors.selected;
+  const country = place.properties ? null : countryById(place.id);
+  const visit = country ? countryVisit(country) : state.visits.get(place.id);
   if (visit?.user1 && visit?.user2) return colors.both;
   if (visit?.user1) return colors.user1;
   if (visit?.user2) return colors.user2;
@@ -419,10 +495,12 @@ function renderSearchResults() {
 }
 
 function openPlace(place) {
+  setView("regions");
   state.selected = place;
   refreshGlobe();
   renderGlobePick();
   const visit = state.visits.get(place.id);
+  const locked = detailsLocked(visit) ? "disabled" : "";
   const { name, countryName, type } = place.properties;
   ui.placePanel.innerHTML = `
     <div class="selected-place">
@@ -434,21 +512,21 @@ function openPlace(place) {
         <fieldset>
           <legend>Who has been here?</legend>
           <label class="traveler-check user1-check">
-            <input name="user1" type="checkbox" ${visit?.user1 ? "checked" : ""} />
+            <input name="user1" type="checkbox" ${visit?.user1 ? "checked" : ""} ${canToggle(visit, "user1") ? "" : "disabled"} />
             <span class="check-mark"></span><span>${escapeHtml(travelerNames.user1)}</span>
           </label>
           <label class="traveler-check user2-check">
-            <input name="user2" type="checkbox" ${visit?.user2 ? "checked" : ""} />
+            <input name="user2" type="checkbox" ${visit?.user2 ? "checked" : ""} ${canToggle(visit, "user2") ? "" : "disabled"} />
             <span class="check-mark"></span><span>${escapeHtml(travelerNames.user2)}</span>
           </label>
         </fieldset>
         <label class="field-label" for="visited-on">Visit date <span>optional</span></label>
-        <input id="visited-on" name="visitedOn" type="date" value="${escapeHtml(visit?.visitedOn || "")}" />
+        <input id="visited-on" name="visitedOn" type="date" value="${escapeHtml(visit?.visitedOn || "")}" ${locked} />
         <label class="field-label" for="visit-notes">Trip notes <span>optional</span></label>
-        <textarea id="visit-notes" name="notes" rows="3" maxlength="2000" placeholder="A small detail worth remembering…">${escapeHtml(visit?.notes || "")}</textarea>
+        <textarea id="visit-notes" name="notes" rows="3" maxlength="2000" placeholder="A small detail worth remembering…" ${locked}>${escapeHtml(visit?.notes || "")}</textarea>
         <div class="form-actions">
-          <button class="save-visit" type="submit">Save this region</button>
-          <span class="save-hint" id="save-hint"></span>
+          <button class="save-visit" type="submit" ${state.me ? "" : "disabled"}>Save this region</button>
+          <span class="save-hint" id="save-hint">${rightsHint(visit)}</span>
         </div>
       </form>
     </div>`;
@@ -457,13 +535,45 @@ function openPlace(place) {
   renderSearchResults();
 }
 
+const asVisit = (visit, changes = {}) => ({
+  user1: Boolean(visit?.user1), user2: Boolean(visit?.user2), visitedOn: visit?.visitedOn || null, notes: visit?.notes || "", ...changes,
+});
+
+// Date and notes belong to whoever added the place (permissions.js).
+function detailsLocked(visit) {
+  return !state.me || visit?.owner === otherTraveler(state.me);
+}
+
+// The other traveler's box opens only on a place that is new, mine alone, or added for both.
+function canToggle(visit, traveler) {
+  if (!state.me) return false;
+  return traveler === state.me || !visit?.[traveler] || visit.owner === "both";
+}
+
+function rightsHint(visit) {
+  if (!state.me) return "Your certificate is not linked to a traveler: you can only look.";
+  return detailsLocked(visit) ? `Added by ${escapeHtml(travelerNames[visit.owner])}: you can only add or remove yourself.` : "";
+}
+
+// Taking a place off the list: all of it when allowed, otherwise only my own name. null: neither.
+function removalOf(visit) {
+  const all = { user1: false, user2: false, visitedOn: null, notes: "" };
+  if (!whyRefused(state.me, visit, all)) return all;
+  return state.me && visit[state.me] ? asVisit(visit, { [state.me]: false }) : null;
+}
+
 function visitedBy(visit) {
   const names = [visit?.user1 && travelerNames.user1, visit?.user2 && travelerNames.user2].filter(Boolean);
   return names.length ? `Visited by ${names.join(" & ")}` : "Not yet visited";
 }
 
 // The card over the globe: name of the clicked region, and one click to add it for either or both.
+// A country is only shown: it can be opened, not added.
 function renderGlobePick() {
+  if (state.selectedCountry) {
+    renderCountryPick(state.selectedCountry);
+    return;
+  }
   const place = state.selected;
   ui.globePick.hidden = !place;
   if (!place) {
@@ -475,7 +585,8 @@ function renderGlobePick() {
   const { name, countryName } = place.properties;
   const button = (value, label) => {
     const active = value === "both" ? who === "both" : Boolean(visit?.[value]);
-    return `<button type="button" class="pick-option ${value}-pick" data-pick="${value}" aria-pressed="${active}">${active ? "✓" : "+"} ${escapeHtml(label)}</button>`;
+    const refused = whyRefused(state.me, visit, pickResult(visit, value));
+    return `<button type="button" class="pick-option ${value}-pick" data-pick="${value}" aria-pressed="${active}" ${refused ? `disabled title="${escapeHtml(refused)}"` : ""}>${active ? "✓" : "+"} ${escapeHtml(label)}</button>`;
   };
   ui.globePick.innerHTML = `
     <div class="globe-pick-heading">
@@ -485,33 +596,72 @@ function renderGlobePick() {
     <div class="pick-options">${button("user1", travelerNames.user1)}${button("user2", travelerNames.user2)}${button("both", "Both of us")}</div>`;
 }
 
+// What a click on one of the three buttons of the card makes of a visit.
+function pickResult(visit, value) {
+  const both = Boolean(visit?.user1 && visit?.user2);
+  const next = asVisit(visit, value === "both" ? { user1: !both, user2: !both } : { [value]: !visit?.[value] });
+  return next.user1 || next.user2 ? next : { ...next, visitedOn: null, notes: "" };
+}
+
+function renderCountryPick(country) {
+  const visited = visitedRegions(country);
+  const shown = visited.slice(0, 8).map((place) => regionLabel(place, country));
+  if (visited.length > shown.length) shown.push(`${visited.length - shown.length} more`);
+  ui.globePick.hidden = false;
+  ui.globePick.innerHTML = `
+    <div class="globe-pick-heading">
+      <div><strong>${escapeHtml(country.name)}</strong><span>${escapeHtml(countrySummary(country))}</span>
+        ${shown.length ? `<span>${escapeHtml(shown.join(", "))}</span>` : ""}</div>
+      <button type="button" class="close-place" data-pick-close aria-label="Close">×</button>
+    </div>
+    <button type="button" class="pick-option pick-regions" data-pick-regions>Show its regions</button>`;
+}
+
+function openCountry(id) {
+  const country = countryById(id);
+  if (!country) return;
+  setView("countries");
+  state.selectedCountry = country;
+  renderGlobePick();
+  refreshGlobe();
+}
+
+// From a country to its regions: on the globe, and in the "Add a region" form.
+function showRegionsOf(country) {
+  setView("regions");
+  lookAt(country.regions, 1.5);
+  ui.addCountry.value = country.id;
+  ui.addRegion.value = "";
+  renderRegionOptions();
+  setAddHint("");
+}
+
 async function onGlobePick(event) {
   if (event.target.closest("[data-pick-close]")) {
     closePlace();
+    return;
+  }
+  if (event.target.closest("[data-pick-regions]")) {
+    showRegionsOf(state.selectedCountry);
     return;
   }
   const value = event.target.closest("[data-pick]")?.dataset.pick;
   const place = state.selected;
   if (!value || !place) return;
   const visit = state.visits.get(place.id);
-  const next = { user1: Boolean(visit?.user1), user2: Boolean(visit?.user2) };
-  if (value === "both") {
-    const both = next.user1 && next.user2;
-    next.user1 = !both;
-    next.user2 = !both;
-  } else {
-    next[value] = !next[value];
-  }
-  // Keep a date or note already typed in the details form, not only the saved ones.
-  const typed = new FormData(ui.placePanel.querySelector("#visit-form"));
-  const visitedOn = typed.get("visitedOn") || null;
-  const notes = typed.get("notes") || "";
+  const next = pickResult(visit, value);
   const { name } = place.properties;
   const keep = next.user1 || next.user2;
+  if (keep && !detailsLocked(visit)) {
+    // Keep a date or note already typed in the details form, not only the saved ones.
+    const { visitedOn, notes } = ui.placePanel.querySelector("#visit-form").elements;
+    next.visitedOn = visitedOn.value || null;
+    next.notes = notes.value;
+  }
   if (!keep && !window.confirm(`Remove ${name} from the list? Its date and notes are deleted too.`)) return;
   ui.globePick.querySelectorAll("[data-pick]").forEach((item) => { item.disabled = true; });
   try {
-    await putVisit(place.id, { ...next, visitedOn: keep ? visitedOn : null, notes: keep ? notes : "" });
+    await putVisit(place.id, next);
     // Another region may have been picked while this one was saving.
     if (state.selected === place) {
       openPlace(place);
@@ -526,6 +676,7 @@ async function onGlobePick(event) {
 
 function closePlace() {
   state.selected = null;
+  state.selectedCountry = null;
   ui.placePanel.innerHTML = `
     <div class="empty-selection">
       <span class="empty-globe" aria-hidden="true">◎</span>
@@ -541,17 +692,18 @@ function closePlace() {
 async function saveVisit(event, place) {
   event.preventDefault();
   const form = event.currentTarget;
-  const data = new FormData(form);
+  // Not FormData: it leaves out the disabled fields.
+  const { user1, user2, visitedOn, notes } = form.elements;
   const saveButton = form.querySelector(".save-visit");
   const hint = form.querySelector("#save-hint");
   saveButton.disabled = true;
   hint.textContent = "Saving…";
   try {
     await putVisit(place.id, {
-      user1: data.has("user1"),
-      user2: data.has("user2"),
-      visitedOn: data.get("visitedOn") || null,
-      notes: data.get("notes") || "",
+      user1: user1.checked,
+      user2: user2.checked,
+      visitedOn: visitedOn.value || null,
+      notes: notes.value,
     });
     if (state.selected === place) openPlace(place);
     showStatus(`${place.properties.name} saved.`);
@@ -560,7 +712,7 @@ async function saveVisit(event, place) {
     showStatus(`Could not save this place: ${error.message}`, true);
   } finally {
     const button = ui.placePanel.querySelector(".save-visit");
-    if (button) button.disabled = false;
+    if (button) button.disabled = !state.me;
   }
 }
 
@@ -576,6 +728,7 @@ async function putVisit(placeId, visit) {
   renderStats();
   renderVisitedList();
   renderRegionOptions();
+  if (state.selectedCountry) renderGlobePick();
   refreshGlobe();
   renderSearchResults();
 }
@@ -616,7 +769,7 @@ function renderRegionOptions() {
   const country = selectedCountry();
   const chosen = ui.addRegion.value;
   ui.addRegion.disabled = !country;
-  ui.addForm.querySelector("#add-submit").disabled = !country;
+  ui.addForm.querySelector("#add-submit").disabled = !country || !state.me;
   if (!country) {
     ui.addRegion.innerHTML = '<option value="">Choose a country first</option>';
     return;
@@ -651,12 +804,11 @@ async function addRegion(event) {
   // Adding never takes anyone off a region: User 1 added to a User 2-only region makes it shared.
   const existing = state.visits.get(place.id);
   const chosen = travelersFor(String(data.get("who")));
-  const visit = {
+  const visit = asVisit(existing, {
     user1: chosen.user1 || Boolean(existing?.user1),
     user2: chosen.user2 || Boolean(existing?.user2),
-    visitedOn: data.get("visitedOn") || existing?.visitedOn || null,
-    notes: existing?.notes || "",
-  };
+  });
+  if (!detailsLocked(existing)) visit.visitedOn = data.get("visitedOn") || visit.visitedOn;
   button.disabled = true;
   setAddHint("Saving…");
   try {
@@ -670,7 +822,7 @@ async function addRegion(event) {
     setAddHint(error.message, true);
     showStatus(`Could not add ${place.properties.name}: ${error.message}`, true);
   } finally {
-    button.disabled = !selectedCountry();
+    button.disabled = !selectedCountry() || !state.me;
   }
 }
 
@@ -683,6 +835,19 @@ function applyNames(names) {
   });
 }
 
+// Each traveler adds for themselves or for both, and renames only themselves.
+function applyRights(traveler) {
+  state.me = traveler;
+  for (const id of ["user1", "user2"]) {
+    ui.addForm.querySelector(`[name=who][value=${id}]`).disabled = id !== traveler;
+    ui.namesForm.elements[id].disabled = id !== traveler;
+  }
+  ui.addForm.querySelector("[name=who][value=both]").disabled = !traveler;
+  ui.editNames.hidden = !traveler;
+  if (traveler) ui.addForm.querySelector(`[name=who][value=${traveler}]`).checked = true;
+  else setAddHint("Your certificate is not linked to a traveler: you can only look.", true);
+}
+
 function toggleNamesForm(open) {
   ui.namesForm.hidden = !open;
   ui.editNames.setAttribute("aria-expanded", String(open));
@@ -690,7 +855,7 @@ function toggleNamesForm(open) {
   if (!open) return;
   ui.namesForm.elements.user1.value = travelerNames.user1;
   ui.namesForm.elements.user2.value = travelerNames.user2;
-  ui.namesForm.elements.user1.select();
+  ui.namesForm.elements[state.me].select();
 }
 
 async function saveNames(event) {
@@ -699,10 +864,9 @@ async function saveNames(event) {
   button.disabled = true;
   ui.namesHint.textContent = "Saving…";
   try {
-    for (const id of ["user1", "user2"]) {
-      const name = ui.namesForm.elements[id].value.trim();
-      if (name === travelerNames[id]) continue;
-      const response = await fetchJson(`/api/travelers/${id}`, {
+    const name = ui.namesForm.elements[state.me].value.trim();
+    if (name !== travelerNames[state.me]) {
+      const response = await fetchJson(`/api/travelers/${state.me}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
@@ -711,17 +875,17 @@ async function saveNames(event) {
     }
     toggleNamesForm(false);
     ui.editNames.focus();
-    showStatus(`Names saved: ${travelerNames.user1} and ${travelerNames.user2}.`);
+    showStatus(`Name saved: ${travelerNames[state.me]}.`);
   } catch (error) {
     ui.namesHint.textContent = error.message;
   } finally {
     button.disabled = false;
-    // Also after an error: the first of the two names may have been saved.
     renderStats();
     renderVisitedList();
     renderRegionOptions();
     renderSearchResults();
     if (state.selected) openPlace(state.selected);
+    else renderGlobePick();
   }
 }
 
@@ -751,27 +915,35 @@ function renderVisitedList() {
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
   });
+  const count = groups.reduce((sum, { country, rows }) => sum + rows.filter(({ id }) => id !== country.id).length, 0);
+  ui.visitedSummary.textContent = `${count} ${count === 1 ? "region" : "regions"} in ${groups.length} ${groups.length === 1 ? "country" : "countries"}`;
   if (!groups.length) {
     ui.visitedList.innerHTML = `<li class="visited-empty">${filter === "all"
       ? "No regions yet. Add the first one with the form or on the globe."
       : `No regions for ${filter === "both" ? "the two of you together" : escapeHtml(travelerNames[filter])} yet.`}</li>`;
     return;
   }
-  ui.visitedList.innerHTML = groups.map(({ country, rows }) => `<li class="visited-country"><strong>${escapeHtml(country.name)}</strong><span>${rows.length} of ${country.regions.length}</span></li>` + rows.map(({ id, name, visit }) => {
+  ui.visitedList.innerHTML = groups.map(({ country, rows }) => `<li class="visited-country">
+    <details data-country="${escapeHtml(country.id)}" ${state.openCountries.has(country.id) ? "open" : ""}>
+      <summary><strong>${escapeHtml(country.name)}</strong><span>${rows.filter(({ id }) => id !== country.id).length} of ${country.regions.length}</span></summary>
+      <ul class="visited-rows">` + rows.map(({ id, name, visit }) => {
     const who = whoOf(visit);
     const date = formatDate(visit.visitedOn);
+    const allowed = (value) => value === who || !whyRefused(state.me, visit, asVisit(visit, travelersFor(value)));
+    const removal = removalOf(visit);
+    const removeLabel = removal && (removal.user1 || removal.user2) ? "Remove yourself from" : "Remove";
     return `<li class="visited-row" data-place="${escapeHtml(id)}" data-label="${escapeHtml(id === country.id ? country.name : name)}">
       <span class="legend-dot ${who}-dot" aria-hidden="true"></span>
       <button type="button" class="visited-name" data-action="open" title="Show on the globe">
         <strong>${escapeHtml(name)}</strong>${date ? `<small>${escapeHtml(date)}</small>` : ""}
       </button>
       <label class="sr-only" for="who-${escapeHtml(id)}">Who visited ${escapeHtml(name)}</label>
-      <select class="visited-who" id="who-${escapeHtml(id)}" data-action="who">
-        ${["user1", "user2", "both"].map((value) => `<option value="${value}" ${value === who ? "selected" : ""}>${value === "both" ? "Both" : escapeHtml(travelerNames[value])}</option>`).join("")}
+      <select class="visited-who" id="who-${escapeHtml(id)}" data-action="who" ${["user1", "user2", "both"].some((value) => value !== who && allowed(value)) ? "" : "disabled"}>
+        ${["user1", "user2", "both"].map((value) => `<option value="${value}" ${value === who ? "selected" : ""} ${allowed(value) ? "" : "disabled"}>${value === "both" ? "Both" : escapeHtml(travelerNames[value])}</option>`).join("")}
       </select>
-      <button type="button" class="visited-remove" data-action="remove" aria-label="Remove ${escapeHtml(name)}" title="Remove">×</button>
+      <button type="button" class="visited-remove" data-action="remove" aria-label="${removeLabel} ${escapeHtml(name)}" title="${removal ? removeLabel : "Only the traveler who added it can remove it"}" ${removal ? "" : "disabled"}>×</button>
     </li>`;
-  }).join("")).join("");
+  }).join("") + "</ul></details></li>").join("");
 }
 
 async function onVisitedAction(event) {
@@ -784,6 +956,7 @@ async function onVisitedAction(event) {
   const place = state.regions.find((item) => item.id === id); // undefined for a whole country
   if (action === "open") {
     if (place) openPlace(place);
+    else openCountry(id);
     lookAt(place ? [place] : state.countries.find((country) => country.id === id).regions, place ? 1.1 : 1.5);
     document.querySelector(".explorer").scrollIntoView({ behavior: "smooth", block: "start" });
     return;
@@ -791,15 +964,19 @@ async function onVisitedAction(event) {
   row.querySelectorAll("select, button").forEach((control) => { control.disabled = true; });
   try {
     if (action === "who") {
-      await putVisit(id, { ...travelersFor(event.target.value), visitedOn: visit.visitedOn || null, notes: visit.notes || "" });
+      await putVisit(id, asVisit(visit, travelersFor(event.target.value)));
       showStatus(`${label} updated.`);
       if (place && state.selected === place) openPlace(place);
     } else if (action === "remove") {
-      if (!window.confirm(`Remove ${label} from the list? Its date and notes are deleted too.`)) {
-        row.querySelectorAll("select, button").forEach((control) => { control.disabled = false; });
+      const removal = removalOf(visit);
+      const partly = removal.user1 || removal.user2;
+      if (!window.confirm(partly
+        ? `Remove yourself from ${label}? It stays on the list for ${travelerNames[otherTraveler(state.me)]}.`
+        : `Remove ${label} from the list? Its date and notes are deleted too.`)) {
+        renderVisitedList();
         return;
       }
-      await putVisit(id, { user1: false, user2: false, visitedOn: null, notes: "" });
+      await putVisit(id, removal);
       if (place && state.selected === place) closePlace();
       showStatus(`${label} removed.`);
     }
@@ -840,6 +1017,16 @@ ui.editNames.addEventListener("click", () => toggleNamesForm(ui.namesForm.hidden
 ui.namesForm.addEventListener("submit", saveNames);
 document.querySelector("#cancel-names").addEventListener("click", () => toggleNamesForm(false));
 ui.visitedList.addEventListener("change", onVisitedAction);
+// The list is rebuilt after each change: remember which countries are unfolded. (toggle does not bubble.)
+ui.visitedList.addEventListener("toggle", (event) => {
+  const { country } = event.target.dataset;
+  if (!country || !event.target.isConnected) return;
+  if (event.target.open) state.openCountries.add(country);
+  else state.openCountries.delete(country);
+}, true);
+document.querySelectorAll("[data-view]").forEach((button) => {
+  button.addEventListener("click", () => setView(button.dataset.view));
+});
 document.querySelectorAll("[data-visited]").forEach((button) => {
   button.addEventListener("click", () => {
     state.visitedFilter = button.dataset.visited;
@@ -865,7 +1052,7 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     ui.search.focus();
   }
-  if (event.key === "Escape" && state.selected) closePlace();
+  if (event.key === "Escape" && (state.selected || state.selectedCountry)) closePlace();
 });
 
 renderRotation();

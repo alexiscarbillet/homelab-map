@@ -18,15 +18,25 @@ mark the first-level regions you have visited, and compare solo and shared trave
 - Per-place traveler attribution, optional visit date and notes, with changes
   saved to SQLite.
 - Two travelers, created with the database as "User 1" and "User 2". Rename
-  them with the "Edit names" button; the names are stored in SQLite. The code
+  yourself with the "Edit names" button; the names are stored in SQLite. The code
   and repository contain no personal names.
 - An "Add a region" form (choose a country, then one of its regions, either
-  traveler or both, optional date) and a visited list grouped by country to
-  filter, change who visited, or remove a region. Adding never removes a
+  traveler or both, optional date) and a visited list, folded at first and
+  then folded by country, to filter, change who visited, or remove a region. Adding never removes a
   traveler: adding User 2 to a User 1 region makes it shared.
+- Each traveler changes only their own things, and the server checks it
+  (`src/permissions.js`). `PEOPLE="alice,bob"` links certificate names to the
+  travelers: alice is user 1, bob is user 2. Alice adds and removes regions for
+  herself or for both, and renames only herself. On a region bob added she can only
+  add or remove herself, not change its date, its notes or bob's mark. Anybody else
+  can only look.
 - Countries are not marked themselves: a country counts as visited by a traveler
   once one of its regions is. Marks made on whole countries by older versions are
   kept, still count, and can be removed from the list.
+- "Countries" above the globe switches to a read-only view of the countries where
+  at least one region is visited, colored by who has been there. Selecting one
+  lists its visited regions and opens them; a whole country cannot be added, and
+  the API refuses it too. The globe always starts on "Regions".
 - Country, region, traveler, shared/solo, and continent statistics.
 - HTTP health checks, Prometheus metrics, structured JSON request logs, a
   non-root container, and a shared-chart GitOps deployment.
@@ -69,12 +79,12 @@ name (CN) and role (OU) to the app; `src/identity.js` (the same file in every
 homelab app) reads them only when `IDENTITY_REQUIRED=true`. Every `/api/` route
 then answers 401 without a personal certificate. It is one shared household
 atlas: admin and members have the same rights (the app has no admin-only
-feature). Locally, pretend to be someone instead:
+feature), each over their own visits. Locally, pretend to be someone instead:
 
 ```sh
 npm ci
 npm run build
-DEV_IDENTITY=member:alice npm start
+PEOPLE=alice,bob DEV_IDENTITY=member:alice npm start
 ```
 
 Open [http://localhost:8080](http://localhost:8080). For frontend development,
@@ -95,14 +105,15 @@ The map PVC is ReadWriteOnce.
 The API is intentionally small:
 
 - `GET /healthz` — database-backed health check.
-- `GET /api/me` — the person and role from the certificate.
+- `GET /api/me` — the person and role from the certificate, and which traveler they are.
 - `GET /api/visits` — current visit attribution.
 - `GET /api/stats?user=user1|user2|both|combined` — counts and percentages.
 - `GET /api/travelers` — the two travelers' display names, `{ "user1": "User 1", "user2": "User 2" }`
   until renamed.
-- `PUT /api/travelers/:id` — rename `user1` or `user2`: `{ "name": "…" }` (1–40 characters).
+- `PUT /api/travelers/:id` — rename yourself: `{ "name": "…" }` (1–40 characters).
 - `PUT /api/visits/:placeId` — save `{ "user1": boolean, "user2": boolean,
-  "visitedOn": "YYYY-MM-DD" | null, "notes": string }`.
+  "visitedOn": "YYYY-MM-DD" | null, "notes": string }`. Regions only: a country id
+  answers 400 unless an older version already marked that country.
 - `GET /metrics` — Prometheus request/error/latency, SQLite file/WAL health,
   visited country/region gauges by traveler and continent, and
   `homelab_authz_denied_total`. With `METRICS_PORT` set, it is served only on

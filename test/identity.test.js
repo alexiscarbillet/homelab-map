@@ -23,7 +23,7 @@ async function listen(server, t) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function startApp(t, env = { IDENTITY_REQUIRED: "true" }) {
+async function startApp(t, env = { IDENTITY_REQUIRED: "true", PEOPLE: "alice,bob" }) {
   const directory = mkdtempSync(path.join(tmpdir(), "homelab-map-identity-"));
   const databasePath = path.join(directory, "map.db");
   const database = createDatabase(databasePath);
@@ -76,33 +76,60 @@ test("keeps the atlas to personal certificates and counts refusals", async (t) =
   assert.match(anonymous.body.error, /certificate/);
   assert.equal(device.status, 401);
   assert.equal(write.status, 401);
-  assert.deepEqual(me.body, { user: { username: "alice", role: "admin" } });
+  assert.deepEqual(me.body, { user: { username: "alice", role: "admin" }, traveler: "user1" });
   assert.match(metrics.body,
     /homelab_authz_denied_total\{reason="unauthenticated",action="map\.api",user="",role=""\} 3/);
 });
 
-test("admin and member share one atlas with the same rights", async (t) => {
+test("each traveler changes their own and the shared visits, never the other's", async (t) => {
+  resetAuthzMetrics();
   const { baseUrl } = await startApp(t);
-  const byAdmin = await call(baseUrl, "/api/visits/country%3ABRA", {
+  const put = (region, body, identity) => call(baseUrl, `/api/visits/region%3A${region}`, {
     method: "PUT",
-    body: JSON.stringify({ user1: true, user2: false }),
-  }, as("alice", "admin"));
-  const byMember = await call(baseUrl, "/api/visits/country%3ABRA", {
-    method: "PUT",
-    body: JSON.stringify({ user1: true, user2: true, notes: "Together" }),
-  }, as("bob"));
-  const rename = await call(baseUrl, "/api/travelers/user2", {
+    body: JSON.stringify(body),
+  }, identity);
+  const alice = as("alice", "admin");
+  const bob = as("bob");
+  const status = async (...args) => (await put(...args)).status;
+
+  // alice's own place: bob joins and leaves it, but changes nothing else. Being admin changes nothing.
+  assert.equal(await status("BRA-612", { user1: true, user2: false, notes: "Rio" }, alice), 200);
+  assert.equal(await status("BRA-612", { user1: false, user2: false }, bob), 403);
+  assert.equal(await status("BRA-612", { user1: true, user2: true, notes: "Mine now" }, bob), 403);
+  assert.equal(await status("BRA-612", { user1: true, user2: true, notes: "Rio" }, bob), 200);
+  assert.equal(await status("BRA-612", { user1: false, user2: true, notes: "Rio" }, bob), 403);
+  assert.equal(await status("BRA-612", { user1: true, user2: false, notes: "Rio" }, bob), 200);
+
+  // bob's own place.
+  assert.equal(await status("BRA-670", { user1: false, user2: true }, alice), 403);
+  assert.equal(await status("BRA-670", { user1: false, user2: true }, bob), 200);
+  assert.equal(await status("BRA-670", { user1: false, user2: false }, alice), 403);
+
+  // A place added for both: either one changes or removes it.
+  assert.equal(await status("ARG-1309", { user1: true, user2: true }, alice), 200);
+  assert.equal(await status("ARG-1309", { user1: true, user2: true, notes: "Together" }, bob), 200);
+  assert.equal(await status("ARG-1309", { user1: false, user2: false }, alice), 200);
+
+  // Somebody who is not a traveler only looks.
+  const carol = as("carol", "admin");
+  assert.equal((await call(baseUrl, "/api/me", {}, carol)).body.traveler, null);
+  assert.equal(await status("ARG-1309", { user1: true, user2: true }, carol), 403);
+
+  const rename = (id, identity) => call(baseUrl, `/api/travelers/${id}`, {
     method: "PUT",
     body: JSON.stringify({ name: "Bob" }),
-  }, as("bob"));
-  const visits = await call(baseUrl, "/api/visits", {}, as("alice", "admin"));
+  }, identity);
+  assert.equal((await rename("user2", alice)).status, 403);
+  assert.equal((await rename("user2", bob)).body.travelers.user2, "Bob");
 
-  assert.equal(byAdmin.status, 200);
-  assert.equal(byMember.status, 200);
-  assert.equal(rename.status, 200);
-  assert.equal(rename.body.travelers.user2, "Bob");
-  assert.deepEqual(visits.body.visits.map(({ id, user1, user2, notes }) => ({ id, user1, user2, notes })),
-    [{ id: "country:BRA", user1: 1, user2: 1, notes: "Together" }]);
+  const visits = await call(baseUrl, "/api/visits", {}, bob);
+  assert.deepEqual(visits.body.visits.map(({ id, user1, user2, notes, owner }) => ({ id, user1, user2, notes, owner })), [
+    { id: "region:BRA-612", user1: 1, user2: 0, notes: "Rio", owner: "user1" },
+    { id: "region:BRA-670", user1: 0, user2: 1, notes: "", owner: "user2" },
+  ]);
+  const metrics = await call(baseUrl, "/metrics");
+  assert.match(metrics.body, /homelab_authz_denied_total\{reason="forbidden",action="visit\.write",user="bob",role="member"\} 3/);
+  assert.match(metrics.body, /action="traveler\.rename",user="alice",role="admin"\} 1/);
 });
 
 test("with METRICS_PORT, /metrics is only on the metrics server and keeps the app's counters", async (t) => {

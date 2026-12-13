@@ -53,6 +53,7 @@ export function createDatabase(databasePath = process.env.DB_PATH || "./data/map
       visited_on TEXT,
       notes TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      owner TEXT NOT NULL DEFAULT 'both' CHECK (owner IN ('user1', 'user2', 'both')), -- permissions.js
       CHECK (user1 = 1 OR user2 = 1)
     );
 
@@ -65,6 +66,7 @@ export function createDatabase(databasePath = process.env.DB_PATH || "./data/map
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
   `);
+  migrateVisitOwner(database);
   const createTraveler = database.prepare("INSERT OR IGNORE INTO travelers (id, name) VALUES (?, ?)");
   for (const id of TRAVELERS) createTraveler.run(id, DEFAULT_NAMES[id]);
 
@@ -86,6 +88,24 @@ function migrateTravelerColumns(database) {
   try {
     database.exec(`ALTER TABLE visits RENAME COLUMN ${quote(first)} TO user1`);
     database.exec(`ALTER TABLE visits RENAME COLUMN ${quote(second)} TO user2`);
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+// Databases from before visits had an owner: a visit of one traveler is theirs, a shared one is both's.
+function migrateVisitOwner(database) {
+  const columns = database.prepare("PRAGMA table_info(visits)").all().map((column) => column.name);
+  if (columns.includes("owner")) return;
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    database.exec(`
+      ALTER TABLE visits ADD COLUMN owner TEXT NOT NULL DEFAULT 'both' CHECK (owner IN ('user1', 'user2', 'both'));
+      UPDATE visits SET owner = 'user1' WHERE user2 = 0;
+      UPDATE visits SET owner = 'user2' WHERE user1 = 0;
+    `);
     database.exec("COMMIT");
   } catch (error) {
     database.exec("ROLLBACK");
@@ -143,7 +163,7 @@ function seedPlaces(database, catalog) {
 export function getVisits(database) {
   return database
     .prepare(`
-      SELECT place_id AS id, user1, user2, visited_on AS visitedOn, notes
+      SELECT place_id AS id, user1, user2, visited_on AS visitedOn, notes, owner
       FROM visits
       ORDER BY place_id
     `)

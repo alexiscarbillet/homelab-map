@@ -1,8 +1,15 @@
+import { merge } from "topojson-client";
+
 // Plain longitude/latitude geometry. Natural Earth cuts shapes at the date line, so no region
 // crosses it and flat math is enough.
 
 export function ringsOf(geometry) {
   return geometry.type === "Polygon" ? geometry.coordinates : geometry.coordinates.flat();
+}
+
+// The outline of a country: its regions joined, without the borders between them.
+export function outlineOf(topology, countryId) {
+  return merge(topology, topology.objects.regions.geometries.filter((shape) => shape.properties.countryId === countryId));
 }
 
 const boxes = new WeakMap();

@@ -464,6 +464,8 @@ select.add-input:disabled { color: #607985; }
   transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
 }
 
+.who-option:has(input:disabled),
+.traveler-check:has(input:disabled) { cursor: default; opacity: 0.5; }
 .who-option:hover span { color: #e1ecef; }
 .who-option input:focus-visible + span { outline: 2px solid #9ed5f6; outline-offset: 2px; }
 .user1-option input:checked + span { border-color: var(--blue); background: rgba(76, 169, 232, 0.18); color: #cfeaff; }
@@ -475,16 +477,18 @@ select.add-input:disabled { color: #607985; }
 
 .visited-panel .panel-heading { flex-wrap: wrap; }
 
-.visited-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-  column-gap: 18px;
-  max-height: 312px;
+.visited-list,
+.visited-rows {
   margin: 0;
   padding: 0;
-  overflow: auto;
   list-style: none;
 }
+
+.visited-fold > .visited-list { max-height: 420px; margin-top: 8px; overflow: auto; }
+.visited-fold summary { padding: 9px 2px; color: #dbe5e8; cursor: pointer; font-size: 11px; }
+.visited-fold summary:hover { color: #b6e5f7; }
+.visited-fold summary:focus-visible { outline: 2px solid #9ed5f6; outline-offset: -1px; }
+.visited-fold > summary { font-size: 12px; font-weight: 600; }
 
 .visited-empty {
   grid-column: 1 / -1;
@@ -493,18 +497,15 @@ select.add-input:disabled { color: #607985; }
   font-size: 10px;
 }
 
-.visited-country {
-  display: flex;
-  grid-column: 1 / -1;
-  align-items: baseline;
-  gap: 8px;
-  padding: 12px 2px 4px;
-  color: #dbe5e8;
-  font-size: 11px;
-}
+.visited-country { border-top: 1px solid rgba(165, 190, 201, 0.12); }
+.visited-country summary span { margin-left: 8px; color: var(--soft); font-size: 10px; }
 
-.visited-country:first-child { padding-top: 0; }
-.visited-country span { color: var(--soft); font-size: 9px; }
+.visited-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  column-gap: 18px;
+  padding: 0 0 8px 16px;
+}
 
 .visited-row {
   display: flex;
@@ -550,7 +551,9 @@ select.add-input:disabled { color: #607985; }
   line-height: 1;
 }
 
-.visited-remove:hover { border-color: rgba(255, 154, 171, 0.4); color: #ff9aab; }
+.visited-who:disabled,
+.visited-remove:disabled { cursor: default; opacity: 0.45; }
+.visited-remove:hover:enabled { border-color: rgba(255, 154, 171, 0.4); color: #ff9aab; }
 
 .explorer {
   display: grid;
@@ -604,6 +607,10 @@ select.add-input:disabled { color: #607985; }
   transition: background 160ms ease, color 160ms ease;
 }
 
+.globe-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.globe-controls .layer-button { font-size: 11px; }
+.globe-footer b { font-weight: inherit; }
+
 .layer-button:hover { color: #edf3f4; }
 .layer-button.active { background: #253a46; color: #ecf3f5; }
 
@@ -654,7 +661,8 @@ select.add-input:disabled { color: #607985; }
 
 .pick-option:hover { border-color: rgba(165, 190, 201, 0.55); }
 .pick-option:focus-visible { outline: 2px solid #9ed5f6; outline-offset: 1px; }
-.pick-option:disabled { cursor: progress; opacity: 0.65; }
+.pick-option:disabled { cursor: default; opacity: 0.55; }
+.pick-regions { width: 100%; margin-top: 11px; }
 .user1-pick[aria-pressed="true"] { border-color: var(--blue); background: rgba(76, 169, 232, 0.2); color: #cfeaff; }
 .user2-pick[aria-pressed="true"] { border-color: var(--lilac); background: rgba(169, 139, 255, 0.2); color: #e4dbff; }
 .both-pick[aria-pressed="true"] { border-color: var(--pink); background: rgba(242, 118, 169, 0.2); color: #ffd6e6; }
@@ -1152,7 +1160,9 @@ select.add-input:disabled { color: #607985; }
   .traveler-card { min-height: 140px; padding: 14px 15px; }
   .explorer { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .add-section { grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 18px; }
-  .visited-list { grid-template-columns: minmax(0, 1fr); max-height: none; }
+  .visited-rows { grid-template-columns: minmax(0, 1fr); }
+  .visited-fold > .visited-list { max-height: none; }
+  .globe-toolbar { flex-wrap: wrap; gap: 10px; }
   .names-form { grid-template-columns: minmax(0, 1fr); }
   .globe-view { height: min(115vw, 440px); min-height: 315px; }
   .globe-toolbar { min-height: 68px; padding: 13px 14px; }

@@ -2,6 +2,7 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MAX_NAME_LENGTH, TRAVELERS, getStats, getTravelers, getVisits, renameTraveler } from "./database.js";
+import { ownerAfter, whyRefused } from "./permissions.js";
 import { authzMetrics, identityFromRequest, recordDenied } from "./identity.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -123,9 +124,9 @@ export function createMetricsHandler({ database, databasePath, metrics }) {
 }
 
 // Certificate sign-in (src/identity.js, homelab-docs app-identity.md): one shared household
-// atlas. Every personal certificate can read and write it (visits, traveler names); the admin role
-// adds nothing here because the app has no admin-only feature. Device certificates and no
-// certificate get 401.
+// atlas. Every personal certificate can read it. PEOPLE links certificate names to the travelers
+// ("alice,bob": alice is user1, bob is user2): each changes their own visits and name
+// (permissions.js), the admin included. Device certificates and no certificate get 401.
 function requireIdentity(request, env, action, pathname) {
   const identity = identityFromRequest(request, env);
   if (!identity) {
@@ -133,6 +134,16 @@ function requireIdentity(request, env, action, pathname) {
     throw httpError(401, "Open this page with your personal lab certificate.");
   }
   return identity;
+}
+
+function travelerOf(identity, env) {
+  const index = (env.PEOPLE ?? "").split(",").map((name) => name.trim()).indexOf(identity.user);
+  return TRAVELERS[index] ?? null;
+}
+
+function refuse(identity, action, pathname, message) {
+  recordDenied({ reason: "forbidden", action, identity, path: pathname });
+  throw httpError(403, message);
 }
 
 async function routeRequest(request, response, url, { database, databasePath, metrics, staticDirectory, env, separateMetrics }) {
@@ -153,11 +164,14 @@ async function routeRequest(request, response, url, { database, databasePath, me
     }
   }
 
+  let identity = null;
+  let me = null;
   if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
     const action = url.pathname === "/api/me" ? "me.read" : "map.api";
-    const identity = requireIdentity(request, env, action, url.pathname);
+    identity = requireIdentity(request, env, action, url.pathname);
+    me = travelerOf(identity, env);
     if (request.method === "GET" && url.pathname === "/api/me") {
-      sendJson(response, 200, { user: { username: identity.user, role: identity.role } });
+      sendJson(response, 200, { user: { username: identity.user, role: identity.role }, traveler: me });
       return;
     }
   }
@@ -176,6 +190,7 @@ async function routeRequest(request, response, url, { database, databasePath, me
   if (travelerMatch && request.method === "PUT") {
     const id = travelerMatch[1];
     if (!TRAVELERS.includes(id)) throw httpError(404, "Traveler not found.");
+    if (id !== me) refuse(identity, "traveler.rename", url.pathname, "You can only change your own name.");
     const name = validateName((await readJson(request))?.name);
     sendJson(response, 200, { travelers: renameTraveler(database, id, name) });
     return;
@@ -193,26 +208,38 @@ async function routeRequest(request, response, url, { database, databasePath, me
   const visitMatch = url.pathname.match(/^\/api\/visits\/([^/]+)$/);
   if (visitMatch && request.method === "PUT") {
     const placeId = decodeURIComponent(visitMatch[1]);
-    const place = database.prepare("SELECT id FROM places WHERE id = ?").get(placeId);
+    const place = database.prepare(`
+      SELECT p.kind, v.user1, v.user2, v.visited_on AS visitedOn, v.notes, v.owner
+      FROM places p LEFT JOIN visits v ON v.place_id = p.id WHERE p.id = ?
+    `).get(placeId);
     if (!place) throw httpError(404, "Place not found.");
 
     const payload = await readJson(request);
     const visit = validateVisit(payload);
+    const before = place.owner ? place : null;
+    const refusal = whyRefused(me, before, visit);
+    if (refusal) refuse(identity, "visit.write", url.pathname, refusal);
+    // Visits are added per region. Marks older versions made on a whole country can still be changed
+    // or removed.
+    if (place.kind === "country" && !before && (visit.user1 || visit.user2)) {
+      throw httpError(400, "Add the regions you visited, not the whole country.");
+    }
     if (!visit.user1 && !visit.user2) {
       database.prepare("DELETE FROM visits WHERE place_id = ?").run(placeId);
     } else {
       database
         .prepare(`
-          INSERT INTO visits (place_id, user1, user2, visited_on, notes, updated_at)
-          VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          INSERT INTO visits (place_id, user1, user2, visited_on, notes, owner, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
           ON CONFLICT(place_id) DO UPDATE SET
             user1 = excluded.user1,
             user2 = excluded.user2,
             visited_on = excluded.visited_on,
             notes = excluded.notes,
+            owner = excluded.owner,
             updated_at = CURRENT_TIMESTAMP
         `)
-        .run(placeId, Number(visit.user1), Number(visit.user2), visit.visitedOn, visit.notes);
+        .run(placeId, Number(visit.user1), Number(visit.user2), visit.visitedOn, visit.notes, ownerAfter(me, before, visit));
     }
     sendJson(response, 200, { visits: getVisits(database) });
     return;

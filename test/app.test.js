@@ -18,7 +18,7 @@ before(async () => {
   database = createDatabase(databasePath);
   // Signed in as a member through DEV_IDENTITY (honoured only without IDENTITY_REQUIRED);
   // certificate handling itself is covered in identity.test.js.
-  server = createServer(createApp({ database, databasePath, env: { DEV_IDENTITY: "member:bob" } }));
+  server = createServer(createApp({ database, databasePath, env: { DEV_IDENTITY: "member:alice", PEOPLE: "alice,bob" } }));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   baseUrl = `http://127.0.0.1:${server.address().port}`;
 });
@@ -46,7 +46,7 @@ test("reports health and accurate empty traveler statistics", async () => {
 });
 
 test("validates and stores individual and shared visits with optional trip details", async () => {
-  const countryResponse = await fetch(`${baseUrl}/api/visits/country%3ABRA`, {
+  const countryResponse = await fetch(`${baseUrl}/api/visits/region%3ABRA-612`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -69,12 +69,12 @@ test("validates and stores individual and shared visits with optional trip detai
   assert.deepEqual(
     visits.visits.map(({ id, user1, user2 }) => ({ id, user1, user2 })),
     [
-      { id: "country:BRA", user1: 1, user2: 0 },
       { id: "region:ARG-1309", user1: 1, user2: 1 },
+      { id: "region:BRA-612", user1: 1, user2: 0 },
     ]
   );
-  assert.equal(visits.visits[0].visitedOn, "2024-06-11");
-  assert.equal(visits.visits[0].notes, "First trip");
+  assert.equal(visits.visits[1].visitedOn, "2024-06-11");
+  assert.equal(visits.visits[1].notes, "First trip");
 
   const stats = await fetch(`${baseUrl}/api/stats?user=combined`).then((response) => response.json());
   assert.equal(stats.travelers.user1.countries, 2);
@@ -85,14 +85,14 @@ test("validates and stores individual and shared visits with optional trip detai
 });
 
 test("rejects malformed or unsupported visit updates and unknown places", async () => {
-  const invalidDate = await fetch(`${baseUrl}/api/visits/country%3ABRA`, {
+  const invalidDate = await fetch(`${baseUrl}/api/visits/region%3ABRA-612`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ user1: true, user2: false, visitedOn: "2024-02-31" }),
   });
   assert.equal(invalidDate.status, 400);
 
-  const wrongContentType = await fetch(`${baseUrl}/api/visits/country%3ABRA`, {
+  const wrongContentType = await fetch(`${baseUrl}/api/visits/region%3ABRA-612`, {
     method: "PUT",
     headers: { "Content-Type": "text/plain" },
     body: "{}",
@@ -111,14 +111,14 @@ test("rejects malformed or unsupported visit updates and unknown places", async 
 });
 
 test("clears unvisited places and exports database, domain, and HTTP metrics", async () => {
-  const clearResponse = await fetch(`${baseUrl}/api/visits/country%3ABRA`, {
+  const clearResponse = await fetch(`${baseUrl}/api/visits/region%3ABRA-612`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ user1: false, user2: false }),
   });
   assert.equal(clearResponse.status, 200);
   const visits = await clearResponse.json();
-  assert.equal(visits.visits.some((visit) => visit.id === "country:BRA"), false);
+  assert.equal(visits.visits.some((visit) => visit.id === "region:BRA-612"), false);
 
   const metricsResponse = await fetch(`${baseUrl}/metrics`);
   const metrics = await metricsResponse.text();
@@ -132,17 +132,33 @@ test("clears unvisited places and exports database, domain, and HTTP metrics", a
   assert.match(metrics, /homelab_map_http_errors_total\{route="\/api\/visits\/:id",status="400"\} 1/);
 });
 
+test("refuses a new whole-country mark but lets an old one be removed", async () => {
+  const put = (body) => fetch(`${baseUrl}/api/visits/country%3ABRA`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const refused = await put({ user1: true, user2: false });
+  assert.equal(refused.status, 400);
+  assert.match((await refused.json()).error, /regions/);
+
+  database.prepare("INSERT INTO visits (place_id, user1, user2, owner) VALUES ('country:BRA', 1, 0, 'user1')").run();
+  const removed = await put({ user1: false, user2: false });
+  assert.equal(removed.status, 200);
+  assert.equal((await removed.json()).visits.some((visit) => visit.id === "country:BRA"), false);
+});
+
 test("creates the two travelers with default names and lets them be renamed", async () => {
   const initial = await fetch(`${baseUrl}/api/travelers`).then((response) => response.json());
   assert.deepEqual(initial.travelers, { user1: "User 1", user2: "User 2" });
 
-  const renamed = await fetch(`${baseUrl}/api/travelers/user2`, {
+  const renamed = await fetch(`${baseUrl}/api/travelers/user1`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name: "  Sam   Lee " }),
   });
   assert.equal(renamed.status, 200);
-  assert.deepEqual((await renamed.json()).travelers, { user1: "User 1", user2: "Sam Lee" });
+  assert.deepEqual((await renamed.json()).travelers, { user1: "Sam Lee", user2: "User 2" });
 
   for (const name of ["", "   ", "x".repeat(41), "<b>", 7]) {
     const rejected = await fetch(`${baseUrl}/api/travelers/user1`, {
@@ -159,5 +175,5 @@ test("creates the two travelers with default names and lets them be renamed", as
   });
   assert.equal(unknown.status, 404);
   const after = await fetch(`${baseUrl}/api/travelers`).then((response) => response.json());
-  assert.equal(after.travelers.user1, "User 1");
+  assert.equal(after.travelers.user1, "Sam Lee");
 });

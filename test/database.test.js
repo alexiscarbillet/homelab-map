@@ -107,6 +107,7 @@ test("migrates a database whose visit columns were named after people, keeping v
     try {
       assert.deepEqual(getVisits(database).map(({ id, user1, user2, visitedOn }) => ({ id, user1, user2, visitedOn })),
         [{ id: "country:BRA", user1: 1, user2: 0, visitedOn: "2024-06-11" }]);
+      assert.equal(getVisits(database)[0].owner, "user1", "a visit of one traveler is theirs");
       const schema = database.prepare("SELECT sql FROM sqlite_master WHERE name = 'visits'").get().sql;
       assert.match(schema, /CHECK \(user1 = 1 OR user2 = 1\)/);
       assert.doesNotMatch(schema, /person/);
