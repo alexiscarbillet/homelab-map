@@ -32,13 +32,16 @@ test("seeds all Natural Earth places and calculates user and continent totals", 
       .run("region:ARG-1309", 1, 1);
 
     const stats = getStats(database);
-    assert.equal(stats.travelers.user1.countries, 1);
+    // Brazil was marked itself, Argentina counts through its region.
+    assert.equal(stats.travelers.user1.countries, 2);
+    assert.equal(stats.travelers.user2.countries, 1);
+    assert.equal(stats.travelers.both.countries, 1);
     assert.equal(stats.travelers.user1.regions, 1);
     assert.equal(stats.travelers.user1.solo.countries, 1);
     assert.equal(stats.travelers.user1.shared.regions, 1);
     assert.equal(stats.travelers.user2.regions, 1);
     assert.equal(stats.travelers.both.regions, 1);
-    assert.equal(stats.travelers.combined.countries, 1);
+    assert.equal(stats.travelers.combined.countries, 2);
     assert.equal(stats.travelers.combined.regions, 1);
     assert.equal(
       stats.continents.find((continent) => continent.name === "South America").combined.regions,
@@ -56,6 +59,27 @@ test("seeds all Natural Earth places and calculates user and continent totals", 
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("counts a country once however many of its regions are visited", () => {
+  const database = createDatabase(":memory:");
+  try {
+    const regions = database.prepare("SELECT id FROM places WHERE country_id = 'country:CAN' AND kind = 'region' ORDER BY id LIMIT 3").all();
+    const insert = database.prepare("INSERT INTO visits (place_id, user1, user2) VALUES (?, ?, ?)");
+    insert.run(regions[0].id, 1, 0);
+    insert.run(regions[1].id, 1, 0);
+    let { travelers } = getStats(database);
+    assert.deepEqual([travelers.user1.countries, travelers.user1.regions], [1, 2]);
+    assert.deepEqual([travelers.user2.countries, travelers.both.countries], [0, 0]);
+
+    insert.run(regions[2].id, 0, 1);
+    ({ travelers } = getStats(database));
+    assert.equal(travelers.combined.countries, 1);
+    assert.equal(travelers.both.countries, 1, "both have been to the country, in different regions");
+    assert.equal(travelers.both.regions, 0);
+  } finally {
+    database.close();
   }
 });
 

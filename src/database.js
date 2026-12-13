@@ -156,8 +156,19 @@ export function getStats(database, selectedUser = "combined") {
     totals.set(continent, emptyContinent(continent));
   }
 
+  // Visits are recorded per region. A country counts as visited by a traveler as soon as one of its
+  // regions is (or when the country itself was marked, which older versions allowed).
   const rows = database
     .prepare(`
+      WITH marks AS (
+        SELECT v.place_id, v.user1, v.user2
+        FROM visits v JOIN places p ON p.id = v.place_id
+        WHERE p.kind = 'region'
+        UNION ALL
+        SELECT p.country_id, MAX(v.user1), MAX(v.user2)
+        FROM visits v JOIN places p ON p.id = v.place_id
+        GROUP BY p.country_id
+      )
       SELECT
         p.kind,
         p.continent,
@@ -169,7 +180,7 @@ export function getStats(database, selectedUser = "combined") {
         SUM(CASE WHEN v.user1 = 1 AND v.user2 = 1 THEN 1 ELSE 0 END) AS both,
         SUM(CASE WHEN v.user1 = 1 OR v.user2 = 1 THEN 1 ELSE 0 END) AS combined
       FROM places p
-      LEFT JOIN visits v ON v.place_id = p.id
+      LEFT JOIN marks v ON v.place_id = p.id
       GROUP BY p.kind, p.continent
     `)
     .all();

@@ -54,9 +54,9 @@
           <article class="overview-card shared-card">
             <span class="overview-icon icon-pink" aria-hidden="true">♡</span>
             <div>
-              <span class="card-label">Places together</span>
+              <span class="card-label">Regions together</span>
               <strong id="shared-places">—</strong>
-              <span class="card-subtitle">countries &amp; regions in common</span>
+              <span class="card-subtitle">visited by both of us</span>
             </div>
           </article>
           <article class="overview-card">
@@ -64,7 +64,7 @@
             <div>
               <span class="card-label">World coverage</span>
               <strong id="world-coverage">—</strong>
-              <span class="card-subtitle">countries visited together</span>
+              <span class="card-subtitle">countries one of us has seen</span>
             </div>
           </article>
         </section>
@@ -75,8 +75,19 @@
               <p class="eyebrow">Your shared story</p>
               <h2>One world, two perspectives</h2>
             </div>
-            <p>Shared places count toward each traveler.</p>
+            <button type="button" id="edit-names" class="outline-button" aria-expanded="false" aria-controls="names-form">Edit names</button>
           </div>
+          <form class="panel names-form" id="names-form" autocomplete="off" hidden>
+            <label class="name-field"><span class="field-label"><i class="legend-dot user1-dot"></i>User 1</span>
+              <input name="user1" class="add-input" maxlength="40" required /></label>
+            <label class="name-field"><span class="field-label"><i class="legend-dot user2-dot"></i>User 2</span>
+              <input name="user2" class="add-input" maxlength="40" required /></label>
+            <div class="form-actions">
+              <button class="save-visit" type="submit">Save names</button>
+              <button class="text-button" type="button" id="cancel-names">Cancel</button>
+              <span class="save-hint" id="names-hint" aria-live="polite"></span>
+            </div>
+          </form>
           <div class="traveler-grid" id="traveler-cards" aria-live="polite">
             <div class="loading-card">Gathering your places…</div>
           </div>
@@ -87,12 +98,17 @@
             <div class="panel-heading">
               <div>
                 <p class="eyebrow">Been somewhere new?</p>
-                <h2 id="add-heading">Add a country</h2>
+                <h2 id="add-heading">Add a region</h2>
               </div>
             </div>
             <label class="field-label" for="add-country">Country</label>
-            <input id="add-country" name="country" class="add-input" list="country-options" placeholder="Start typing, e.g. Portugal" required disabled />
-            <datalist id="country-options"></datalist>
+            <select id="add-country" name="country" class="add-input" required disabled>
+              <option value="">Choose a country…</option>
+            </select>
+            <label class="field-label" for="add-region">Region</label>
+            <select id="add-region" name="region" class="add-input" required disabled>
+              <option value="">Choose a country first</option>
+            </select>
             <fieldset class="who-switch">
               <legend class="field-label">Who visited?</legend>
               <label class="who-option user1-option"><input type="radio" name="who" value="user1" checked /><span data-name="user1">User 1</span></label>
@@ -102,7 +118,7 @@
             <label class="field-label" for="add-date">Visit date <span>optional</span></label>
             <input id="add-date" name="visitedOn" class="add-input" type="date" />
             <div class="form-actions">
-              <button class="save-visit" type="submit" id="add-submit" disabled>Add country</button>
+              <button class="save-visit" type="submit" id="add-submit" disabled>Add region</button>
               <span class="save-hint" id="add-hint" aria-live="polite"></span>
             </div>
           </form>
@@ -111,9 +127,9 @@
             <div class="panel-heading">
               <div>
                 <p class="eyebrow">Our list</p>
-                <h2 id="visited-heading">Visited countries</h2>
+                <h2 id="visited-heading">Visited regions</h2>
               </div>
-              <div class="layer-switch" role="group" aria-label="Show countries visited by">
+              <div class="layer-switch" role="group" aria-label="Show regions visited by">
                 <button type="button" class="layer-button active" data-visited="all" aria-pressed="true">All</button>
                 <button type="button" class="layer-button" data-visited="user1" aria-pressed="false" data-name="user1">User 1</button>
                 <button type="button" class="layer-button" data-visited="user2" aria-pressed="false" data-name="user2">User 2</button>
@@ -134,20 +150,17 @@
                   <p class="eyebrow">Explore the map</p>
                   <h2>Our world</h2>
                 </div>
-                <div class="layer-switch" role="group" aria-label="Map detail">
-                  <button type="button" class="layer-button active" data-layer="countries">
-                    Countries
-                  </button>
-                  <button type="button" class="layer-button" data-layer="regions">
-                    Regions
-                  </button>
-                </div>
+                <button type="button" id="toggle-rotation" class="outline-button" disabled>Stop rotation</button>
               </div>
-              <div id="globe" class="globe-view" role="img" aria-label="Interactive 3D globe. Drag to rotate and select a colored place.">
-                <div class="globe-loading">Preparing the globe…</div>
+              <div class="globe-stage">
+                <div id="globe" class="globe-view" role="img" aria-label="Interactive 3D globe. Drag to rotate and select a region.">
+                  <div class="globe-loading">Preparing the globe…</div>
+                </div>
+                <div id="globe-tooltip" class="globe-tooltip" aria-hidden="true" hidden></div>
+                <div id="globe-pick" class="globe-pick" role="group" aria-label="Selected region" hidden></div>
               </div>
               <div class="globe-footer">
-                <span>Drag to rotate <i>·</i> Scroll or pinch to zoom <i>·</i> Select a place to edit</span>
+                <span>Drag to rotate <i>·</i> Scroll or pinch to zoom <i>·</i> Select a region to add it</span>
                 <button type="button" id="reset-view" class="text-button">Reset view</button>
               </div>
               <div class="legend" aria-label="Map colors">
@@ -169,20 +182,20 @@
                 <span class="count-pill" id="layer-count">—</span>
               </div>
               <label class="search-box">
-                <span class="sr-only">Search countries and regions</span>
+                <span class="sr-only">Search regions by name or country</span>
                 <span aria-hidden="true">⌕</span>
                 <input id="place-search" type="search" placeholder="Try Japan or California" autocomplete="off" />
                 <kbd>/</kbd>
               </label>
-              <div id="search-results" class="search-results" role="listbox" aria-label="Places"></div>
+              <div id="search-results" class="search-results" role="listbox" aria-label="Regions"></div>
             </section>
 
             <section class="panel place-panel" id="place-panel">
               <div class="empty-selection">
                 <span class="empty-globe" aria-hidden="true">◎</span>
                 <p class="eyebrow">Make it yours</p>
-                <h2>Pick a place on the globe</h2>
-                <p>Choose a country or zoom in to mark a state, province, or region.</p>
+                <h2>Pick a region on the globe</h2>
+                <p>Select a state, province, or region to add it, with a date and notes.</p>
               </div>
             </section>
 
@@ -195,10 +208,10 @@
                 <label class="select-wrap">
                   <span class="sr-only">Traveler statistics</span>
                   <select id="continent-traveler">
-                    <option value="combined">Together</option>
+                    <option value="combined">Either of us</option>
                     <option value="user1" data-name="user1">User 1</option>
                     <option value="user2" data-name="user2">User 2</option>
-                    <option value="both">Both</option>
+                    <option value="both">Both of us</option>
                   </select>
                 </label>
               </div>
@@ -212,7 +225,7 @@
                   </tbody>
                 </table>
               </div>
-              <p class="continent-footnote">Regions are first-level administrative boundaries in Natural Earth.</p>
+              <p class="continent-footnote">Regions are first-level administrative boundaries in Natural Earth. A country counts once one of its regions is visited.</p>
             </section>
           </aside>
         </section>

@@ -1,23 +1,32 @@
 # homelab-map
 
 A private travel atlas for two travelers: rotate a self-hosted 3D globe,
-mark countries and first-level regions, and compare solo and shared travel.
+mark the first-level regions you have visited, and compare solo and shared travel.
 
 ## What is included
 
-- Interactive WebGL globe with country and Admin-1 layers, hover labels,
-  rotation, zoom, touch support, search, and keyboard-accessible place search.
+- Interactive WebGL globe of first-level (Admin-1) regions with hover labels,
+  zoom, touch support, and keyboard-accessible search. Select a region to see its
+  name and add it for either traveler or both. "Stop rotation" / "Resume rotation"
+  is remembered per browser; the globe starts still when the system asks for
+  reduced motion.
+- The globe stays smooth with 4,596 regions because the land is painted once as a
+  texture and the borders are two line sets; only visited and selected regions are
+  3D shapes. `src/geometry.js` finds the region under a point.
 - Natural Earth boundaries bundled in the app as simplified TopoJSON. The
   app makes no map-tile, geocoding, font, or map-API requests to third parties.
 - Per-place traveler attribution, optional visit date and notes, with changes
   saved to SQLite.
 - Two travelers, created with the database as "User 1" and "User 2". Rename
-  them with the ✎ button on their card; the names are stored in SQLite. The code
+  them with the "Edit names" button; the names are stored in SQLite. The code
   and repository contain no personal names.
-- An "Add a country" form (country, either traveler or both, optional date) and
-  a visited-countries list to filter, change who visited, or remove a country.
-  Adding never removes a traveler: adding User 2 to a User 1 country makes it
-  shared.
+- An "Add a region" form (choose a country, then one of its regions, either
+  traveler or both, optional date) and a visited list grouped by country to
+  filter, change who visited, or remove a region. Adding never removes a
+  traveler: adding User 2 to a User 1 region makes it shared.
+- Countries are not marked themselves: a country counts as visited by a traveler
+  once one of its regions is. Marks made on whole countries by older versions are
+  kept, still count, and can be removed from the list.
 - Country, region, traveler, shared/solo, and continent statistics.
 - HTTP health checks, Prometheus metrics, structured JSON request logs, a
   non-root container, and a shared-chart GitOps deployment.

@@ -77,11 +77,11 @@ test("validates and stores individual and shared visits with optional trip detai
   assert.equal(visits.visits[0].notes, "First trip");
 
   const stats = await fetch(`${baseUrl}/api/stats?user=combined`).then((response) => response.json());
-  assert.equal(stats.travelers.user1.countries, 1);
+  assert.equal(stats.travelers.user1.countries, 2);
   assert.equal(stats.travelers.user1.solo.countries, 1);
   assert.equal(stats.travelers.user2.regions, 1);
   assert.equal(stats.travelers.both.regions, 1);
-  assert.equal(stats.travelers.combined.countriesPercent, 0.4);
+  assert.equal(stats.travelers.combined.countriesPercent, 0.8);
 });
 
 test("rejects malformed or unsupported visit updates and unknown places", async () => {
@@ -125,7 +125,7 @@ test("clears unvisited places and exports database, domain, and HTTP metrics", a
   assert.equal(metricsResponse.status, 200);
   assert.match(metrics, /homelab_map_db_up 1/);
   assert.match(metrics, /homelab_map_db_size_bytes [1-9]\d*/);
-  assert.match(metrics, /homelab_map_visited_countries_total\{user="user1",continent="South America"\} 0/);
+  assert.match(metrics, /homelab_map_visited_countries_total\{user="user1",continent="South America"\} 1/);
   assert.match(metrics, /homelab_map_visited_regions_total\{user="both",continent="South America"\} 1/);
   assert.match(metrics, /homelab_map_http_requests_total\{method="PUT",route="\/api\/visits\/:id",status="200"\} 3/);
   assert.match(metrics, /homelab_map_http_request_duration_seconds_count/);
