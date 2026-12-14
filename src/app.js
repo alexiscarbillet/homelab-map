@@ -91,6 +91,9 @@ export function createApp({
       increment(metrics.requests, `${request.method}|${route}|${status}`);
       if (status >= 400) increment(metrics.errors, `${route}|${status}`);
       recordDuration(metrics.durations, `${request.method}|${route}`, seconds);
+      // Successful health checks, scrapes and monitoring checks are only counted, not logged.
+      const monitoring = route === "/healthz" || route === "/metrics" || /^Blackbox-Exporter\//.test(request.headers["user-agent"] ?? "");
+      if (monitoring && status < 400) return;
       log({
         level: status >= 500 ? "error" : "info",
         event: "http_request",

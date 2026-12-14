@@ -45,6 +45,22 @@ test("reports health and accurate empty traveler statistics", async () => {
   assert.equal(stats.travelers.user1.countriesPercent, 0);
 });
 
+test("logs requests, but not successful monitoring checks", async () => {
+  const lines = [];
+  const original = console.log;
+  console.log = (line) => lines.push(String(line));
+  try {
+    await fetch(`${baseUrl}/healthz`).then((response) => response.text());
+    await fetch(`${baseUrl}/api/stats`, { headers: { "User-Agent": "Blackbox-Exporter/0.29.1" } }).then((response) => response.text());
+    await fetch(`${baseUrl}/api/travelers`).then((response) => response.text());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } finally {
+    console.log = original;
+  }
+  const routes = lines.filter((line) => line.includes('"http_request"')).map((line) => JSON.parse(line).route);
+  assert.deepEqual(routes, ["/api/travelers"]);
+});
+
 test("validates and stores individual and shared visits with optional trip details", async () => {
   const countryResponse = await fetch(`${baseUrl}/api/visits/region%3ABRA-612`, {
     method: "PUT",
