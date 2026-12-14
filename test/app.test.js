@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -192,4 +192,21 @@ test("creates the two travelers with default names and lets them be renamed", as
   assert.equal(unknown.status, 404);
   const after = await fetch(`${baseUrl}/api/travelers`).then((response) => response.json());
   assert.equal(after.travelers.user1, "Sam Lee");
+});
+
+test("the page can be installed: its icon, manifest and images resolve", async (t) => {
+  const local = createServer(createApp({ database, staticDirectory: path.resolve("public"), env: {} }));
+  await new Promise((resolve) => local.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => { local.close(resolve); local.closeAllConnections(); }));
+  const base = `http://127.0.0.1:${local.address().port}`;
+  const page = readFileSync("index.html", "utf8");
+  const linked = [...page.matchAll(/<link rel="(?:icon|apple-touch-icon|manifest)" href="([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(linked.length, 3);
+  const manifest = await (await fetch(`${base}/manifest.webmanifest`)).json();
+  for (const file of [...linked, ...manifest.icons.map((icon) => icon.src)]) {
+    const response = await fetch(`${base}${file}`);
+    assert.equal(response.status, 200, file);
+    assert.match(response.headers.get("content-type"), /^(image\/|application\/manifest\+json)/, file);
+    await response.arrayBuffer();
+  }
 });

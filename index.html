@@ -3,20 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#08131c" />
     <meta
       name="description"
       content="A shared travel atlas for two."
     />
+    <meta name="theme-color" content="#f2f6f9" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#08131c" media="(prefers-color-scheme: dark)">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <!-- use-credentials: without it the browser asks for this file without the lab certificate. -->
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
     <title>Our Atlas</title>
   </head>
   <body>
     <div class="page-shell">
       <header class="topbar">
-        <a class="brand" href="/" aria-label="Our Atlas home">
-          <span class="brand-mark" aria-hidden="true">◎</span>
-          <span>our atlas<span class="brand-dot">.</span></span>
-        </a>
+        <div class="brand-group">
+          <a class="home-link" href="https://home.lab.internal/" aria-label="Homepage, all apps" title="All apps">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8M5 9.5V20h5v-6h4v6h5V9.5"/></svg>
+          </a>
+          <a class="brand" href="/" aria-label="Our Atlas home">
+            <span class="brand-mark" aria-hidden="true">◎</span>
+            <span>our atlas<span class="brand-dot">.</span></span>
+          </a>
+        </div>
         <div class="topbar-note">
           <span class="live-dot" aria-hidden="true"></span>
           <span><span data-name="user1">User 1</span> <b>&amp;</b> <span data-name="user2">User 2</span> · travel journal</span>
