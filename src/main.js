@@ -5,8 +5,8 @@ import "./styles.css";
 
 const colors = {
   user1: "#4ca9e8",
-  user2: "#a98bff",
-  both: "#f276a9",
+  user2: "#f276a9",
+  both: "#a98bff",
   unvisited: "#344955",
   ocean: "#112c3b",
   selected: "#f4d18a",
@@ -429,7 +429,7 @@ function renderStats() {
         <div><strong>${travelers.both.countries.toLocaleString()}</strong><span>countries</span></div>
         <div><strong>${travelers.both.regions.toLocaleString()}</strong><span>regions</span></div>
       </div>
-      <div class="progress-track pink-track"><span style="width:${Math.min(travelers.both.countriesPercent, 100)}%"></span></div>
+      <div class="progress-track both-track"><span style="width:${Math.min(travelers.both.countriesPercent, 100)}%"></span></div>
       <div class="traveler-breakdown">
         <span><i class="legend-dot both-dot"></i>regions and countries you have both seen</span>
       </div>
