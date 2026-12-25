@@ -152,12 +152,53 @@ function seedPlaces(database, catalog) {
         place.code || "",
         place.type || ""
       );
+      if (place.replaces) replacePlaces(database, place);
     }
     database.exec("COMMIT");
   } catch (error) {
     database.exec("ROLLBACK");
     throw error;
   }
+}
+
+// Places merged into another one (the London boroughs): move their visits to it, then drop them.
+// The merged visit has everyone who was in any part and the earliest date. Its notes list each part
+// with its own date and notes, so nothing is lost.
+function replacePlaces(database, { id, replaces }) {
+  const marks = replaces.map(() => "?").join(", ");
+  const old = database
+    .prepare(`
+      SELECT p.name, v.user1, v.user2, v.visited_on AS visitedOn, v.notes, v.owner
+      FROM visits v JOIN places p ON p.id = v.place_id
+      WHERE v.place_id IN (${marks})
+      ORDER BY v.visited_on IS NULL, v.visited_on, p.name
+    `)
+    .all(...replaces);
+  if (old.length > 0) {
+    const saved = database
+      .prepare("SELECT user1, user2, visited_on AS visitedOn, notes, owner FROM visits WHERE place_id = ?")
+      .get(id);
+    const all = saved ? [saved, ...old] : old;
+    const owners = new Set(all.map((visit) => visit.owner));
+    const lines = old.map(({ name, visitedOn, notes }) =>
+      `${name}${visitedOn ? ` (${visitedOn})` : ""}${notes.trim() ? `: ${notes.trim()}` : ""}`);
+    if (saved?.notes.trim()) lines.unshift(saved.notes.trim());
+    database
+      .prepare(`
+        INSERT OR REPLACE INTO visits (place_id, user1, user2, visited_on, notes, owner)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        id,
+        Math.max(...all.map((visit) => visit.user1)),
+        Math.max(...all.map((visit) => visit.user2)),
+        all.map((visit) => visit.visitedOn).filter(Boolean).sort()[0] ?? null,
+        lines.join("\n"),
+        owners.size === 1 ? all[0].owner : "both"
+      );
+    database.prepare(`DELETE FROM visits WHERE place_id IN (${marks})`).run(...replaces);
+  }
+  database.prepare(`DELETE FROM places WHERE id IN (${marks})`).run(...replaces);
 }
 
 export function getVisits(database) {

@@ -26,7 +26,7 @@ test("ships valid offline country and Admin-1 topology with all continent lookup
   const countryIds = new Set(countryFeatures.map((place) => place.id));
 
   assert.equal(countryFeatures.length, 258);
-  assert.equal(regionFeatures.length, 4596);
+  assert.equal(regionFeatures.length, 4564);
   assert.equal(countryIds.size, countryFeatures.length);
   assert.equal(new Set(regionFeatures.map((place) => place.id)).size, regionFeatures.length);
   assert.ok(countryFeatures.every((place) => place.properties.kind === "country"));
@@ -37,6 +37,15 @@ test("ships valid offline country and Admin-1 topology with all continent lookup
     )
   );
   assert.ok(regionFeatures.every((place) => countryIds.has(place.properties.countryId)));
+
+  const london = regionFeatures.filter((place) => place.properties.name === "London" && place.properties.countryId === "country:GBR");
+  assert.equal(london.length, 1);
+  // Greater London is about 1,570 km2 (Earth radius 6,371 km); simplified borders shift it a little.
+  const area = geoArea(london[0]) * 6371 ** 2;
+  assert.ok(area > 1400 && area < 1750, `London covers ${area} km2`);
+  const british = regionFeatures.filter((place) => place.properties.countryId === "country:GBR").map((place) => place.properties.name);
+  assert.ok(british.includes("Derry"));
+  assert.ok(!british.includes("Camden") && !british.includes("City"));
 
   // globe.gl draws through d3-geo: a wrongly wound ring turns a country into "the whole
   // sphere minus the country", which hides the globe and freezes the page.

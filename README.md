@@ -10,7 +10,7 @@ mark the first-level regions you have visited, and compare solo and shared trave
   name and add it for either traveler or both. "Stop rotation" / "Resume rotation"
   is remembered per browser; the globe starts still when the system asks for
   reduced motion.
-- The globe stays smooth with 4,596 regions because the land is painted once as a
+- The globe stays smooth with 4,564 regions because the land is painted once as a
   texture and the borders are two line sets; only visited and selected regions are
   3D shapes. `src/geometry.js` finds the region under a point.
 - Natural Earth boundaries bundled in the app as simplified TopoJSON. The
@@ -45,8 +45,8 @@ mark the first-level regions you have visited, and compare solo and shared trave
 
 The bundle uses Natural Earth 5.1.1 1:10m Admin-0 Countries and Admin-1 States,
 Provinces datasets. Natural Earth describes the Admin-1 dataset as containing
-over 4,500 divisions; this release contains **4,596 regions** and **258
-Admin-0 features**. The requested 4,364 count is from a different/older data
+over 4,500 divisions; this release contains 4,596, shown as **4,564 regions**, and
+**258 Admin-0 features**. The requested 4,364 count is from a different/older data
 baseline. The application uses the actual bundled counts for its denominators
 and percentages rather than dropping current boundaries to match that older
 number.
@@ -56,6 +56,10 @@ The Admin-0 source includes nine remote island groups whose continent value is
 `scripts/build-map-data.js` so all places can appear in the seven-continent
 statistics. Region continent values are joined from their Natural Earth
 Admin-0 parent.
+
+Natural Earth splits London into 32 boroughs and the City. The build merges them
+into one "London" region, and the server moves visits saved on a borough to it at
+startup, listing each borough with its date and notes in the merged notes.
 
 Natural Earth data is public domain. The build downloads the official archives
 and simplifies the shapes while retaining topology and small polygons:

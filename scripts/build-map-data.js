@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { geoArea } from "d3-geo";
+import { merge } from "topojson-client";
 import { topology } from "topojson-server";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -117,6 +118,28 @@ function rewindForD3(geometry) {
   return geometry;
 }
 
+// Natural Earth has no London, only its 32 boroughs and the City. Show them as one region.
+// Derry is typed "London Borough (city)" in the source, but is in Northern Ireland.
+function mergeLondon(regions) {
+  const isLondon = ({ properties: { countryId, code, type } }) =>
+    countryId === "country:GBR" && code !== "GB-DRY" && (code === "GB-LND" || type.startsWith("London Borough"));
+  const parts = regions.filter(isLondon);
+  if (parts.length !== 33) throw new Error(`Expected 33 parts of London, found ${parts.length}.`);
+  const shapes = topology({ parts: { type: "FeatureCollection", features: parts } });
+  const id = "region:GBR-London";
+  const london = {
+    type: "Feature",
+    id,
+    geometry: rewindForD3(merge(shapes, shapes.objects.parts.geometries)),
+    properties: { ...parts[0].properties, id, name: "London", code: "", type: "City" },
+  };
+  return {
+    regions: [...regions.filter((item) => !isLondon(item)), london],
+    // The server moves visits saved on these places to the merged one.
+    replaces: new Map([[id, parts.map((item) => item.id)]]),
+  };
+}
+
 function assertUnique(ids, kind) {
   const found = new Set();
   for (const id of ids) {
@@ -171,7 +194,7 @@ const regionsCollection = await convertArchive(
   path.join(generatedDirectory, "regions.geojson"),
   SIMPLIFY.regions
 );
-const regions = regionsCollection.features.map((item) => {
+const sourceRegions = regionsCollection.features.map((item) => {
   const properties = item.properties;
   const country = countryByCode.get(properties.adm0_a3);
   if (!country) {
@@ -194,11 +217,17 @@ const regions = regionsCollection.features.map((item) => {
     },
   };
 });
-assertUnique(regions.map((item) => item.id), "Admin-1 region");
+assertUnique(sourceRegions.map((item) => item.id), "Admin-1 region");
+const { regions, replaces } = mergeLondon(sourceRegions);
+assertUnique(regions.map((item) => item.id), "region");
 
 const catalog = [
   ...countries.map(({ properties }) => ({ ...properties, kind: "country" })),
-  ...regions.map(({ properties }) => ({ ...properties, kind: "region" })),
+  ...regions.map(({ id, properties }) => ({
+    ...properties,
+    kind: "region",
+    ...(replaces.has(id) && { replaces: replaces.get(id) }),
+  })),
 ];
 const countryTopology = topology({
   countries: { type: "FeatureCollection", features: countries },
