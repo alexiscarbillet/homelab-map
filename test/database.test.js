@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -14,7 +14,7 @@ test("seeds all Natural Earth places and calculates user and continent totals", 
     assert.equal(database.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
     const emptyStats = getStats(database);
     assert.equal(emptyStats.totals.countries, 258);
-    assert.equal(emptyStats.totals.regions, 4596);
+    assert.equal(emptyStats.totals.regions, 4564);
     assert.equal(emptyStats.continents.length, 7);
     assert.equal(emptyStats.travelers.combined.countries, 0);
 
@@ -128,6 +128,47 @@ test("migrates a database whose visit columns were named after people, keeping v
       assert.equal(getTravelers(again).user1, "Robin", "a restart must not reset renamed travelers");
     } finally {
       again.close();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("moves visits saved on London boroughs to the merged London region", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "homelab-map-london-"));
+  const databasePath = path.join(directory, "map.db");
+  try {
+    const old = createDatabase(databasePath);
+    const addPlace = old.prepare(`
+      INSERT INTO places (id, kind, name, continent, country_id, country_name)
+      VALUES (?, 'region', ?, 'Europe', 'country:GBR', 'United Kingdom')
+    `);
+    const catalog = JSON.parse(readFileSync(new URL("../data/catalog.json", import.meta.url), "utf8"));
+    const [first, second, third] = catalog.find((place) => place.id === "region:GBR-London").replaces;
+    addPlace.run(first, "Camden");
+    addPlace.run(second, "Westminster");
+    addPlace.run(third, "Hackney");
+    const addVisit = old.prepare("INSERT INTO visits (place_id, user1, user2, visited_on, notes, owner) VALUES (?, ?, ?, ?, ?, ?)");
+    addVisit.run(first, 1, 0, "2024-05-02", "Market", "user1");
+    addVisit.run(second, 0, 1, "2023-01-09", "", "user2");
+    old.close();
+
+    // The second opening must change nothing more.
+    for (let opening = 0; opening < 2; opening += 1) {
+      const database = createDatabase(databasePath);
+      try {
+        assert.deepEqual(getVisits(database).map((visit) => ({ ...visit })), [{
+          id: "region:GBR-London",
+          user1: 1,
+          user2: 1,
+          visitedOn: "2023-01-09",
+          notes: "Westminster (2023-01-09)\nCamden (2024-05-02): Market",
+          owner: "both",
+        }]);
+        assert.equal(getStats(database).totals.regions, 4564);
+      } finally {
+        database.close();
+      }
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });

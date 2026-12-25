@@ -41,7 +41,7 @@ test("reports health and accurate empty traveler statistics", async () => {
   assert.equal(response.status, 200);
   assert.equal(stats.selectedUser, "user1");
   assert.equal(stats.totals.countries, 258);
-  assert.equal(stats.totals.regions, 4596);
+  assert.equal(stats.totals.regions, 4564);
   assert.equal(stats.travelers.user1.countriesPercent, 0);
 });
 
